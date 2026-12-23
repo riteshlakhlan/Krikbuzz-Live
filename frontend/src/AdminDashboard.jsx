@@ -1,4 +1,4 @@
-
+import { API_BASE_URL } from "./config";
 import { useEffect, useState, useCallback } from "react";
 import {
   ShieldCheck,
@@ -11,7 +11,7 @@ import {
   Gauge,
 } from "lucide-react";
 
-const API_URL = "http://localhost:5000/api";
+const API_URL = API_BASE_URL;
 
 function AdminDashboard({ token }) {
   const [running, setRunning] = useState(false);

@@ -1,7 +1,7 @@
-
+import { API_BASE_URL } from "./config";
 import { useEffect, useState } from "react";
 
-const API_URL = "http://localhost:5000/api";
+const API_URL = API_BASE_URL;
 
 function Leaderboard({ matchId = "demo" }) {
   const [players, setPlayers] = useState([]);

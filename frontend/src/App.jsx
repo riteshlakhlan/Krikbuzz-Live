@@ -1,3 +1,4 @@
+import { API_BASE_URL, WS_BASE_URL } from "./config";
 import AuthModal from "./AuthModal";
 import Predictions from "./Predictions";
 import Leaderboard from "./Leaderboard";
@@ -21,7 +22,7 @@ import {
 } from "lucide-react";
 import "./App.css";
 
-const API_URL = "http://localhost:5000/api";
+const API_URL = API_BASE_URL;
 
 function App() {
   
@@ -143,7 +144,7 @@ useEffect(() => {
 
       // Connect after the latest known sequence.
       socket = new WebSocket(
-        `ws://localhost:5000/ws?matchId=demo&since=${lastSeq}`
+        `${WS_BASE_URL}?matchId=demo&since=${lastSeq}`
       );
 
       socket.onopen = () => {

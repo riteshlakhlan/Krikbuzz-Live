@@ -1,8 +1,8 @@
-
+import { API_BASE_URL } from "./config";
 import { useEffect, useRef, useState } from "react";
 
-const API_URL = "http://localhost:5000/api";
-const WS_URL = "ws://localhost:5000/ws";
+const API_URL = API_BASE_URL;
+const WS_URL = WS_BASE_URL;
 
 function Chat({ token, user, matchId = "demo" }) {
   const [messages, setMessages] = useState([]);

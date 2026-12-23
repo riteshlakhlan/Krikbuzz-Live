@@ -1,8 +1,8 @@
-
+import { API_BASE_URL } from "./config";
 import { useState } from "react";
 import { BrainCircuit, Send, Loader2 } from "lucide-react";
 
-const API_URL = "http://localhost:5000/api";
+const API_URL = API_BASE_URL;
 
 function AskMatch({ matchId = "demo" }) {
   const [question, setQuestion] = useState("");
