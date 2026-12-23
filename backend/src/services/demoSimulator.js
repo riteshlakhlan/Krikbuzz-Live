@@ -219,7 +219,13 @@ function selectBowler(innings, over, bowlingPlayers) {
   );
 
   if (availableBowlers.length === 0) {
-    throw new Error("No eligible bowler available");
+    console.warn("No eligible bowler available. Using Demo Bowler.");
+
+    state.currentOver = over;
+    state.currentBowler = "Demo Bowler";
+    state.lastBowler = "Demo Bowler";
+
+    return "Demo Bowler";
   }
 
   const selectedBowler =
