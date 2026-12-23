@@ -1,4 +1,4 @@
-import { API_BASE_URL } from "./config";
+import { API_BASE_URL, WS_BASE_URL } from "./config";
 import { useEffect, useRef, useState } from "react";
 
 const API_URL = API_BASE_URL;
