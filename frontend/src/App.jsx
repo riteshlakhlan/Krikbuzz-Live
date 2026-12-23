@@ -1,3 +1,4 @@
+
 import { API_BASE_URL, WS_BASE_URL } from "./config";
 import AuthModal from "./AuthModal";
 import Predictions from "./Predictions";
@@ -6,6 +7,7 @@ import Chat from "./Chat";
 import AskMatch from "./AskMatch";
 import AdminDashboard from "./AdminDashboard";
 import Scorecard from "./Scorecard";
+import CricketSimulation from "./CricketSimulation";
 import { useEffect, useState } from "react";
 import {
   Activity,
@@ -25,7 +27,6 @@ import "./App.css";
 const API_URL = API_BASE_URL;
 
 function App() {
-  
   const [match, setMatch] = useState(null);
   const [innings, setInnings] = useState([]);
   const [selectedInnings, setSelectedInnings] = useState(null);
@@ -40,9 +41,7 @@ function App() {
 
   const [user, setUser] = useState(() => {
     try {
-      return JSON.parse(
-        localStorage.getItem("krikbuzz_user") || "null"
-      );
+      return JSON.parse(localStorage.getItem("krikbuzz_user") || "null");
     } catch {
       return null;
     }
@@ -50,11 +49,7 @@ function App() {
 
   function handleAuthSuccess(data) {
     localStorage.setItem("krikbuzz_token", data.token);
-    localStorage.setItem(
-      "krikbuzz_user",
-      JSON.stringify(data.user)
-    );
-
+    localStorage.setItem("krikbuzz_user", JSON.stringify(data.user));
     setToken(data.token);
     setUser(data.user);
   }
@@ -62,11 +57,9 @@ function App() {
   function handleLogout() {
     localStorage.removeItem("krikbuzz_token");
     localStorage.removeItem("krikbuzz_user");
-
     setToken("");
     setUser(null);
   }
-
 
   async function loadMatchData() {
     try {
@@ -82,8 +75,10 @@ function App() {
       setInnings(data.innings);
 
       setSelectedInnings((current) => {
-        if (current === null) {
-          return data.innings[data.innings.length - 1]?.innings ?? null;
+        const liveInnings = data.match.currentInnings;
+
+        if (current === null || liveInnings > current) {
+          return liveInnings;
         }
 
         return current;
@@ -97,128 +92,129 @@ function App() {
     }
   }
 
+  useEffect(() => {
+    let socket;
+    let reconnectTimer;
+    let stopped = false;
+    let lastSeq = 0;
 
-useEffect(() => {
-  let socket;
-  let reconnectTimer;
-  let stopped = false;
-  let lastSeq = 0;
+    async function connectLiveUpdates() {
+      try {
+        const latestResponse = await fetch(
+          `${API_URL}/matches/demo/balls/latest`
+        );
 
-  async function connectLiveUpdates() {
-    try {
-      // Get the latest ball sequence.
-      const latestResponse = await fetch(
-        `${API_URL}/matches/demo/balls/latest`
-      );
-
-      if (!latestResponse.ok) {
-        throw new Error("Could not get latest ball sequence");
-      }
-
-      const latestData = await latestResponse.json();
-      lastSeq = latestData.ball.seq;
-
-      // Load the latest score.
-	await loadMatchData();
-
-	// Load previously generated AI commentary.
-	const commentaryResponse = await fetch(
-	`${API_URL}/matches/demo/commentary`
-	);
-
-	if (commentaryResponse.ok) {
-	const commentaryData = await commentaryResponse.json();
-
-	setCommentaries(
-	commentaryData.commentaries.map((item) => ({
-		seq: item.seq,
-		commentary: item.commentary,
-		innings: item.innings,
-		over: item.over,
-		ballInOver: item.ballInOver,
-	}))
-	);
-	}
-
-	if (stopped) return;
-
-      // Connect after the latest known sequence.
-      socket = new WebSocket(
-        `${WS_BASE_URL}?matchId=demo&since=${lastSeq}`
-      );
-
-      socket.onopen = () => {
-        console.log("Krikbuzz WebSocket connected");
-      };
-
-      socket.onmessage = async (event) => {
-        const data = JSON.parse(event.data);
-
-        if (data.type === "ball") {
-          if (data.seq <= lastSeq) return;
-
-          lastSeq = data.seq;
-          console.log("New ball received:", data.seq);
-
-          await loadMatchData();
+        if (!latestResponse.ok) {
+          throw new Error("Could not get latest ball sequence");
         }
 
-	   if (data.type === "commentary") {
-          setCommentaries((previous) => {
-            const updated = [
-              ...previous.filter((item) => item.seq !== data.ball.seq),
-             {
-                seq: data.ball.seq,
-               commentary: data.ball.commentary,
-        		innings: data.ball.innings,
-       		over: data.ball.over,
-        		ballInOver: data.ball.ballInOver,
-     	 },
-    		 ];
+        const latestData = await latestResponse.json();
+        lastSeq = latestData.ball?.seq || 0;
 
-    		 return updated
-      		.sort((a, b) => b.seq - a.seq)
-      		.slice(0, 10);
-  		 });
-		}
-        
-      };
+        await loadMatchData();
 
-      socket.onerror = (error) => {
-        console.error("WebSocket error:", error);
-      };
+        const commentaryResponse = await fetch(
+          `${API_URL}/matches/demo/commentary`
+        );
 
-      socket.onclose = () => {
-        console.log("WebSocket disconnected");
+        if (commentaryResponse.ok) {
+          const commentaryData = await commentaryResponse.json();
+
+          setCommentaries(
+            commentaryData.commentaries.map((item) => ({
+              seq: item.seq,
+              commentary: item.commentary,
+              innings: item.innings,
+              over: item.over,
+              ballInOver: item.ballInOver,
+            }))
+          );
+        }
+
+        if (stopped) return;
+
+        socket = new WebSocket(
+          `${WS_BASE_URL}?matchId=demo&since=${lastSeq}`
+        );
+
+        socket.onopen = () => {
+          console.log("Krikbuzz WebSocket connected");
+        };
+
+        socket.onmessage = async (event) => {
+          const data = JSON.parse(event.data);
+
+          if (data.type === "ball") {
+            if (data.seq <= lastSeq) return;
+
+            lastSeq = data.seq;
+            console.log("New ball received:", data.seq);
+
+            await loadMatchData();
+          }
+
+          if (data.type === "commentary" && data.ball) {
+            setCommentaries((previous) => {
+              const updated = [
+                ...previous.filter((item) => item.seq !== data.ball.seq),
+                {
+                  seq: data.ball.seq,
+                  commentary: data.ball.commentary,
+                  innings: data.ball.innings,
+                  over: data.ball.over,
+                  ballInOver: data.ball.ballInOver,
+                },
+              ];
+
+              return updated
+                .sort((a, b) => b.seq - a.seq)
+                .slice(0, 10);
+            });
+          }
+        };
+
+        socket.onerror = (error) => {
+          console.error("WebSocket error:", error);
+        };
+
+        socket.onclose = () => {
+          console.log("WebSocket disconnected");
+
+          if (!stopped) {
+            reconnectTimer = setTimeout(connectLiveUpdates, 2000);
+          }
+        };
+      } catch (error) {
+        console.error("Live connection failed:", error);
 
         if (!stopped) {
-          reconnectTimer = setTimeout(connectLiveUpdates, 2000);
+          reconnectTimer = setTimeout(connectLiveUpdates, 3000);
         }
-      };
-    } catch (error) {
-      console.error("Live connection failed:", error);
-
-      if (!stopped) {
-        reconnectTimer = setTimeout(connectLiveUpdates, 3000);
       }
     }
-  }
 
-  connectLiveUpdates();
+    connectLiveUpdates();
 
-  return () => {
-    stopped = true;
-    clearTimeout(reconnectTimer);
+    return () => {
+      stopped = true;
+      clearTimeout(reconnectTimer);
 
-    if (socket) {
-      socket.close();
-    }
-  };
-}, []);
-
+      if (socket) {
+        socket.close();
+      }
+    };
+  }, []);
 
   const currentScore = innings.find(
     (item) => item.innings === selectedInnings
+  );
+
+  const indiaScore = innings.find(
+    (item) => item.battingTeam === match?.teamA
+  );
+
+  const australiaScore = innings.find(
+    (item) => item.battingTeam === match?.teamB
   );
 
   return (
@@ -242,10 +238,7 @@ useEffect(() => {
           {user && token ? (
             <div className="user-menu">
               <span>Hi, {user.name}</span>
-              <button
-                className="login-btn"
-                onClick={handleLogout}
-              >
+              <button className="login-btn" onClick={handleLogout}>
                 Logout
               </button>
             </div>
@@ -260,6 +253,7 @@ useEffect(() => {
           <Menu className="mobile-menu" />
         </div>
       </header>
+
       {authOpen && (
         <AuthModal
           onClose={() => setAuthOpen(false)}
@@ -313,31 +307,53 @@ useEffect(() => {
               <span className="live-badge">
                 <span></span> {match.status.toUpperCase()}
               </span>
-              {match.status === "completed" && match.winner && (
-                <div className="match-result">
-                  🏆 {match.result}
-                </div>
-              )}
             </div>
 
+            {match.status === "completed" && match.winner && (
+              <div className="match-result">
+                🏆 {match.result}
+              </div>
+            )}
+
             <div className="teams">
-              <div className="team">
-                <div className="team-icon india">IND</div>
-                <div>
-                  <h3>{match.teamA}</h3>
-                  <p>Home team</p>
+
+              {/* INDIA */}
+              <div className="team-score">
+                <h3>
+                  <img src="https://flagcdn.com/w40/in.png" alt="India" className="team-flag" />
+                  IND
+                </h3>
+                <p>India</p>
+                <div className="team-total">
+                  {indiaScore
+                    ? `${indiaScore.runs}/${indiaScore.wickets}`
+                    : "Yet to bat"}
                 </div>
+                {indiaScore && (
+                  <p>{indiaScore.overs} Overs</p>
+                )}
               </div>
 
+              {/* VS IN THE MIDDLE */}
               <div className="versus">VS</div>
 
-              <div className="team">
-                <div className="team-icon australia">AUS</div>
-                <div>
-                  <h3>{match.teamB}</h3>
-                  <p>Away team</p>
+              {/* AUSTRALIA */}
+              <div className="team-score">
+                <h3>
+                  <img src="https://flagcdn.com/w40/au.png" alt="Australia" className="team-flag" />
+                    AUS
+                </h3>
+                <p>Australia</p>
+                <div className="team-total">
+                  {australiaScore
+                    ? `${australiaScore.runs}/${australiaScore.wickets}`
+                    : "Yet to bat"}
                 </div>
+                {australiaScore && (
+                  <p>{australiaScore.overs} Overs</p>
+                )}
               </div>
+
             </div>
 
             {currentScore && (
@@ -358,7 +374,7 @@ useEffect(() => {
                   </div>
                   <div>
                     <span>Run Rate</span>
-                    <strong>{currentScore.runRate.toFixed(2)}</strong>
+                    <strong>{Number(currentScore.runRate).toFixed(2)}</strong>
                   </div>
                   <div>
                     <span>Legal Balls</span>
@@ -384,6 +400,9 @@ useEffect(() => {
                 ))}
               </select>
             </div>
+
+            {/* Live ball movement simulation */}
+            <CricketSimulation matchId="demo" />
 
             <div className="match-footer">
               <span>Demo Cricket Stadium</span>
@@ -422,60 +441,62 @@ useEffect(() => {
             </a>
           </div>
         </section>
-        
-		<section className="commentary-section">
 
-      <Scorecard matchId="demo" />
+        <section className="commentary-section">
+          <Scorecard matchId="demo" />
 
-      <Predictions
-          token={token}
-          matchId="demo"
-          currentInnings={match?.currentInnings || 1}
-          matchStatus={match?.status}
-        />
+          <Predictions
+            token={token}
+            matchId="demo"
+            currentInnings={match?.currentInnings || 1}
+            matchStatus={match?.status}
+          />
 
-        <Leaderboard matchId="demo" />
+          <Leaderboard matchId="demo" />
 
-        <Chat
-          token={token}
-          user={user}
-          matchId="demo"
-        />
+          <Chat
+            token={token}
+            user={user}
+            matchId="demo"
+          />
 
-        <AskMatch matchId="demo" />
-        {user?.role === "admin" && token && (
-          <AdminDashboard token={token} />
-        )}
-      
-		<div className="commentary-heading">
-      <div>
-        <p className="eyebrow">LIVE MATCH INSIGHTS</p>
-        <h2>Ball-by-Ball Commentary</h2>
-      </div>
-      <span className="ai-live">● LIVE COMMENTARY</span>
-    </div>
+          <AskMatch matchId="demo" />
 
-		{commentaries.length === 0 ? (
-		<p className="empty-commentary">
-      Waiting for ball-by-ball commentary...
-    </p>
-		) : (
-		<div className="commentary-list">
-			{commentaries.map((item) => (
-			<div className="commentary-item" key={item.seq}>
-				<div className="commentary-ball">
-				{item.innings}.{item.over + 1}.{item.ballInOver}
-				</div>
+          {user?.role === "admin" && token && (
+            <AdminDashboard token={token} />
+          )}
 
-				<div className="commentary-content">
-				<p>{item.commentary}</p>
-				<span>Ball #{item.seq}</span>
-				</div>
-			</div>
-			))}
-		</div>
-		)}
-		</section>
+          <div className="commentary-heading">
+            <div>
+              <p className="eyebrow">LIVE MATCH INSIGHTS</p>
+              <h2>Ball-by-Ball Commentary</h2>
+            </div>
+            <span className="ai-live">● LIVE COMMENTARY</span>
+          </div>
+
+          {commentaries.length === 0 ? (
+            <p className="empty-commentary">
+              Waiting for ball-by-ball commentary...
+            </p>
+          ) : (
+            <div className="commentary-list">
+              {commentaries.map((item) => (
+                <div className="commentary-item" key={item.seq}>
+                  <div className="commentary-ball">
+                    {Number.isFinite(item.over) &&
+                    Number.isFinite(item.ballInOver)
+                      ? `${item.over + 1}.${item.ballInOver}`
+                      : "—"}
+                  </div>
+
+                  <div className="commentary-content">
+                    <p>{item.commentary}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
 
         <section className="ai-banner">
           <div className="ai-icon">
@@ -498,6 +519,5 @@ useEffect(() => {
     </div>
   );
 }
-
 
 export default App;

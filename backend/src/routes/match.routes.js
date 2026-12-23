@@ -1,3 +1,4 @@
+
 import express from "express";
 import { prisma } from "../config/prisma.js";
 import { authenticateToken, requireRole } from "../middleware/auth.middleware.js";
@@ -15,9 +16,7 @@ const router = express.Router();
 router.get("/", async (req, res) => {
   try {
     const matches = await prisma.match.findMany({
-      orderBy: {
-        createdAt: "desc",
-      },
+      orderBy: { createdAt: "desc" },
     });
 
     return res.status(200).json({ matches });
@@ -29,6 +28,8 @@ router.get("/", async (req, res) => {
   }
 });
 
+// GET /api/matches/:id/commentary
+// Get recent commentary with delivery details
 router.get("/:id/commentary", async (req, res) => {
   try {
     const balls = await prisma.ball.findMany({
@@ -43,6 +44,16 @@ router.get("/:id/commentary", async (req, res) => {
         innings: true,
         over: true,
         ballInOver: true,
+        battingTeam: true,
+        batter: true,
+        bowler: true,
+        runsBatter: true,
+        extras: true,
+        totalRuns: true,
+        extraType: true,
+        isLegal: true,
+        isWicket: true,
+        wicketType: true,
         commentary: true,
       },
     });
@@ -61,9 +72,7 @@ router.get("/:id/commentary", async (req, res) => {
 router.get("/:id", async (req, res) => {
   try {
     const match = await prisma.match.findUnique({
-      where: {
-        id: req.params.id,
-      },
+      where: { id: req.params.id },
     });
 
     if (!match) {
@@ -82,7 +91,7 @@ router.get("/:id", async (req, res) => {
 });
 
 // GET /api/matches/:id/balls?since=0
-// Get all deliveries with seq greater than since
+// Get deliveries with seq greater than since
 router.get("/:id/balls", async (req, res) => {
   try {
     const matchId = req.params.id;
@@ -116,13 +125,9 @@ router.get("/:id/balls", async (req, res) => {
     const balls = await prisma.ball.findMany({
       where: {
         matchId,
-        seq: {
-          gt: sequence,
-        },
+        seq: { gt: sequence },
       },
-      orderBy: {
-        seq: "asc",
-      },
+      orderBy: { seq: "asc" },
     });
 
     return res.status(200).json({ balls });
@@ -134,6 +139,8 @@ router.get("/:id/balls", async (req, res) => {
   }
 });
 
+// GET /api/matches/:id/balls/latest
+// Get the complete latest delivery for animation
 router.get("/:id/balls/latest", async (req, res) => {
   try {
     const ball = await prisma.ball.findFirst({
@@ -144,11 +151,24 @@ router.get("/:id/balls/latest", async (req, res) => {
         innings: true,
         over: true,
         ballInOver: true,
+        battingTeam: true,
+        batter: true,
+        bowler: true,
+        runsBatter: true,
+        extras: true,
+        totalRuns: true,
+        extraType: true,
+        isLegal: true,
+        isWicket: true,
+        wicketType: true,
+        commentary: true,
       },
     });
 
     if (!ball) {
-      return res.status(404).json({ error: "No balls found" });
+      return res.status(404).json({
+        error: "No balls found",
+      });
     }
 
     return res.json({ ball });
@@ -162,7 +182,6 @@ router.get("/:id/balls/latest", async (req, res) => {
 
 // GET /api/matches/:id/score
 // Calculate score from stored deliveries
-
 router.get("/:id/score", async (req, res) => {
   try {
     const match = await prisma.match.findUnique({
@@ -214,14 +233,12 @@ router.get("/:id/score", async (req, res) => {
       const bowlerName = ball.bowler || "Unknown Bowler";
       const extraType = (ball.extraType || "").toLowerCase();
 
-      // Overall innings score
       score.runs += ball.totalRuns;
 
       if (ball.isLegal) {
         score.legalBalls++;
       }
 
-      // Batting statistics
       if (!score.batting[batterName]) {
         score.batting[batterName] = {
           batter: batterName,
@@ -244,7 +261,6 @@ router.get("/:id/score", async (req, res) => {
       if (ball.runsBatter === 4) batter.fours++;
       if (ball.runsBatter === 6) batter.sixes++;
 
-      // Bowling statistics
       if (!score.bowling[bowlerName]) {
         score.bowling[bowlerName] = {
           bowler: bowlerName,
@@ -262,29 +278,31 @@ router.get("/:id/score", async (req, res) => {
         bowler.balls++;
       }
 
-      const isBye = extraType.includes("bye") &&
+      const isBye =
+        extraType.includes("bye") &&
         !extraType.includes("leg");
 
       const isLegBye = extraType.includes("leg");
 
-      // Byes and leg-byes are not charged to the bowler.
       if (!isBye && !isLegBye) {
         bowler.runs += ball.totalRuns;
       }
 
-      // Bowler gets credit only for eligible dismissals.
       const wicketType = (ball.wicketType || "").toLowerCase();
 
       const bowlerCreditedWicket =
         ball.isWicket &&
-        !["run out", "runout", "retired hurt",
-          "obstructing the field"].includes(wicketType);
+        ![
+          "run out",
+          "runout",
+          "retired hurt",
+          "obstructing the field",
+        ].includes(wicketType);
 
       if (bowlerCreditedWicket) {
         bowler.wickets++;
       }
 
-      // Extras breakdown
       if (ball.extras > 0) {
         score.extras.total += ball.extras;
 
@@ -301,7 +319,6 @@ router.get("/:id/score", async (req, res) => {
         }
       }
 
-      // Fall of wickets
       if (ball.isWicket) {
         score.wickets++;
 
@@ -310,13 +327,14 @@ router.get("/:id/score", async (req, res) => {
             matchId: req.params.id,
             innings: ball.innings,
             isLegal: true,
-            seq: {
-              lte: ball.seq,
-            },
+            seq: { lte: ball.seq },
           },
         });
 
-        const completedOvers = Math.floor(legalBallsBeforeWicket / 6);
+        const completedOvers = Math.floor(
+          legalBallsBeforeWicket / 6
+        );
+
         const ballsInOver = legalBallsBeforeWicket % 6;
 
         score.fallOfWickets.push({
@@ -329,7 +347,6 @@ router.get("/:id/score", async (req, res) => {
       }
     }
 
-    // Calculate final statistics
     for (const score of Object.values(inningsScores)) {
       const completedOvers = Math.floor(score.legalBalls / 6);
       const remainingBalls = score.legalBalls % 6;
@@ -344,7 +361,9 @@ router.get("/:id/score", async (req, res) => {
 
       for (const batter of Object.values(score.batting)) {
         batter.strikeRate = batter.balls > 0
-          ? Number((batter.runs / batter.balls * 100).toFixed(2))
+          ? Number(
+              (batter.runs / batter.balls * 100).toFixed(2)
+            )
           : 0;
       }
 
@@ -370,10 +389,11 @@ router.get("/:id/score", async (req, res) => {
         teamB: match.teamB,
         status: match.status,
         currentInnings: match.currentInnings,
+        winner: match.winner,
+        result: match.result,
       },
       innings: Object.values(inningsScores),
     });
-
   } catch (error) {
     console.error("Get score error:", error);
 
@@ -383,9 +403,8 @@ router.get("/:id/score", async (req, res) => {
   }
 });
 
-
 // POST /api/matches/:id/predictions
-// Submit a prediction for the next unstarted over
+// Submit prediction for next unstarted over
 router.post("/:id/predictions", authenticateToken, async (req, res) => {
   try {
     const matchId = req.params.id;
@@ -428,19 +447,14 @@ router.post("/:id/predictions", authenticateToken, async (req, res) => {
       });
     }
 
-    // Find the latest delivery in this innings.
     const latestBall = await prisma.ball.findFirst({
-      where: {
-        matchId,
-        innings,
-      },
+      where: { matchId, innings },
       orderBy: [
         { over: "desc" },
         { seq: "desc" },
       ],
     });
 
-    // Predict only the next over that has not started.
     const nextOver = latestBall ? latestBall.over + 1 : 0;
 
     if (over !== nextOver) {
@@ -450,13 +464,8 @@ router.post("/:id/predictions", authenticateToken, async (req, res) => {
       });
     }
 
-    // Additional check: an over cannot be predicted after its first delivery.
     const existingBall = await prisma.ball.findFirst({
-      where: {
-        matchId,
-        innings,
-        over,
-      },
+      where: { matchId, innings, over },
     });
 
     if (existingBall) {
@@ -479,7 +488,6 @@ router.post("/:id/predictions", authenticateToken, async (req, res) => {
       message: "Prediction submitted successfully",
       prediction,
     });
-
   } catch (error) {
     if (error.code === "P2002") {
       return res.status(409).json({
@@ -494,7 +502,6 @@ router.post("/:id/predictions", authenticateToken, async (req, res) => {
     });
   }
 });
-
 
 // GET /api/matches/:id/leaderboard
 // Get match leaderboard
@@ -543,10 +550,10 @@ router.get("/:id/leaderboard", async (req, res) => {
       const entry = scores.get(userId);
 
       entry.points += prediction.points;
-      entry.predictions += 1;
+      entry.predictions++;
 
       if (prediction.points === 10) {
-        entry.correctPredictions += 1;
+        entry.correctPredictions++;
       }
     }
 
@@ -563,10 +570,7 @@ router.get("/:id/leaderboard", async (req, res) => {
         ...entry,
       }));
 
-    return res.status(200).json({
-      leaderboard,
-    });
-
+    return res.status(200).json({ leaderboard });
   } catch (error) {
     console.error("Leaderboard error:", error);
 
@@ -576,7 +580,7 @@ router.get("/:id/leaderboard", async (req, res) => {
   }
 });
 
-
+// POST /api/matches/:id/ask
 router.post("/:id/ask", async (req, res) => {
   try {
     const { question } = req.body;
@@ -610,7 +614,6 @@ router.post("/:id/ask", async (req, res) => {
   }
 });
 
-
 // Admin-only: Check simulator status
 router.get(
   "/:id/simulator/status",
@@ -618,7 +621,9 @@ router.get(
   requireRole("admin"),
   (req, res) => {
     if (req.params.id !== "demo") {
-      return res.status(404).json({ error: "Demo match not found" });
+      return res.status(404).json({
+        error: "Demo match not found",
+      });
     }
 
     return res.json(getSimulatorStatus());
@@ -633,7 +638,9 @@ router.post(
   async (req, res) => {
     try {
       if (req.params.id !== "demo") {
-        return res.status(404).json({ error: "Demo match not found" });
+        return res.status(404).json({
+          error: "Demo match not found",
+        });
       }
 
       await startDemoSimulator(req.app.locals.broadcastBall);
@@ -644,6 +651,7 @@ router.post(
       });
     } catch (error) {
       console.error("Simulator start error:", error);
+
       return res.status(500).json({
         error: "Unable to start simulator",
       });
@@ -658,7 +666,9 @@ router.post(
   requireRole("admin"),
   (req, res) => {
     if (req.params.id !== "demo") {
-      return res.status(404).json({ error: "Demo match not found" });
+      return res.status(404).json({
+        error: "Demo match not found",
+      });
     }
 
     stopDemoSimulator();
@@ -669,7 +679,5 @@ router.post(
     });
   }
 );
-
-
 
 export default router;
