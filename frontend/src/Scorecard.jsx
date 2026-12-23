@@ -1,0 +1,174 @@
+
+import { useEffect, useState } from "react";
+
+const API_URL = "http://localhost:5000/api";
+
+function Scorecard({ matchId = "demo" }) {
+  const [innings, setInnings] = useState([]);
+  const [selectedInnings, setSelectedInnings] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  async function fetchScorecard() {
+  try {
+    const response = await fetch(
+      `${API_URL}/matches/${matchId}/score`
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error || "Unable to load scorecard");
+    }
+
+    setInnings(data.innings || []);
+
+    // Set default innings only when no selection exists.
+    setSelectedInnings((previous) => {
+      if (previous !== null) {
+        return previous;
+      }
+
+      return data.match.currentInnings;
+    });
+
+    setError("");
+  } catch (err) {
+    setError(err.message);
+  } finally {
+    setLoading(false);
+  }
+}
+
+  useEffect(() => {
+    fetchScorecard();
+
+    const interval = setInterval(fetchScorecard, 5000);
+
+    return () => clearInterval(interval);
+  }, [matchId]);
+
+  const current = innings.find(
+    item => item.innings === selectedInnings
+  );
+
+  if (loading) return <p>Loading scorecard...</p>;
+
+  if (error) return <p className="scorecard-error">{error}</p>;
+
+  if (!current) return <p>No scorecard available.</p>;
+
+  return (
+    <section className="scorecard-section">
+      <h2>Match Scorecard</h2>
+
+      <div className="scorecard-tabs">
+        <label htmlFor="innings-select">Select innings:</label>
+
+        <select
+            id="innings-select"
+            value={selectedInnings || ""}
+            onChange={(e) => setSelectedInnings(Number(e.target.value))}
+        >
+            {innings.map((item) => (
+            <option key={item.innings} value={item.innings}>
+                {item.battingTeam} - Innings {item.innings}
+            </option>
+            ))}
+        </select>
+        </div>
+      <div className="scorecard-summary">
+        <h3>{current.battingTeam}</h3>
+        <h2>
+          {current.runs}/{current.wickets}
+        </h2>
+        <p>
+          Overs: {current.overs} | Run Rate: {current.runRate}
+        </p>
+      </div>
+
+      <h3>Batting</h3>
+
+      <div className="scorecard-table">
+        <table>
+          <thead>
+            <tr>
+              <th>Batter</th>
+              <th>R</th>
+              <th>B</th>
+              <th>4s</th>
+              <th>6s</th>
+              <th>SR</th>
+            </tr>
+          </thead>
+          <tbody>
+            {current.batting.map((player, index) => (
+              <tr key={index}>
+                <td>{player.batter}</td>
+                <td>{player.runs}</td>
+                <td>{player.balls}</td>
+                <td>{player.fours}</td>
+                <td>{player.sixes}</td>
+                <td>{player.strikeRate}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Bowling</h3>
+
+      <div className="scorecard-table">
+        <table>
+          <thead>
+            <tr>
+              <th>Bowler</th>
+              <th>O</th>
+              <th>R</th>
+              <th>W</th>
+              <th>Eco</th>
+            </tr>
+          </thead>
+          <tbody>
+            {current.bowling.map((player, index) => (
+              <tr key={index}>
+                <td>{player.bowler}</td>
+                <td>{player.overs}</td>
+                <td>{player.runs}</td>
+                <td>{player.wickets}</td>
+                <td>{player.economy}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Extras</h3>
+
+      <p>
+        Total: {current.extras.total} |
+        Wides: {current.extras.wides} |
+        No-balls: {current.extras.noBalls} |
+        Byes: {current.extras.byes} |
+        Leg-byes: {current.extras.legByes}
+      </p>
+
+      <h3>Fall of Wickets</h3>
+
+      {current.fallOfWickets.length === 0 ? (
+        <p>No wickets have fallen.</p>
+      ) : (
+        <div className="fall-of-wickets">
+          {current.fallOfWickets.map((wicket, index) => (
+            <p key={index}>
+              {wicket.wicket}. {wicket.batter} -
+              {wicket.score} ({wicket.over})
+            </p>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export default Scorecard;

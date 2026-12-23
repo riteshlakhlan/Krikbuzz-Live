@@ -1,0 +1,39 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Production builds
+dist/
+build/
+coverage/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Local files
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Generated agent skills
+backend/.agents/
+
+# Generated AI editor instructions (not needed in repository)
+backend/.agents/
+backend/.claude/
+backend/.cursor/
+backend/.devin/
+
+# Local development test scripts
+backend/test-chat-ws.ps1
+backend/test-gemini.js
+backend/verify-admin.js
+
+# Unused image asset
+frontend/src/assets/hero.png
