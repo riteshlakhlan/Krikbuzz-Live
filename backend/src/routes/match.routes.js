@@ -381,7 +381,31 @@ router.get("/:id/score", async (req, res) => {
       score.batting = Object.values(score.batting);
       score.bowling = Object.values(score.bowling);
     }
+    // Recover winner/result if missing in a completed match
+let winner = match.winner;
+let result = match.result;
 
+if (match.status === "completed" && (!winner || !result)) {
+  const firstInnings = inningsScores[1];
+  const secondInnings = inningsScores[2];
+
+  if (firstInnings && secondInnings) {
+    if (secondInnings.runs > firstInnings.runs) {
+      winner = match.teamB;
+      result = `${match.teamB} won by ${10 - secondInnings.wickets} wickets`;
+    } else if (firstInnings.runs > secondInnings.runs) {
+      winner = match.teamA;
+      result = `${match.teamA} won by ${firstInnings.runs - secondInnings.runs} runs`;
+    } else {
+      result = "Match tied";
+    }
+
+    await prisma.match.update({
+      where: { id: match.id },
+      data: { winner, result },
+    });
+  }
+}
     return res.status(200).json({
       match: {
         id: match.id,
@@ -389,8 +413,8 @@ router.get("/:id/score", async (req, res) => {
         teamB: match.teamB,
         status: match.status,
         currentInnings: match.currentInnings,
-        winner: match.winner,
-        result: match.result,
+        winner,
+        result,
       },
       innings: Object.values(inningsScores),
     });

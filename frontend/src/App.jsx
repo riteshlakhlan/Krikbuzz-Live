@@ -485,7 +485,7 @@ function App() {
                   <div className="commentary-ball">
                     {Number.isFinite(item.over) &&
                     Number.isFinite(item.ballInOver)
-                      ? `${item.over + 1}.${item.ballInOver}`
+                      ? `${item.over}.${item.ballInOver}`
                       : "—"}
                   </div>
 

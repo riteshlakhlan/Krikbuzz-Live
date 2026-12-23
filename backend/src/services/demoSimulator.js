@@ -544,15 +544,7 @@ async function createNextBall(broadcastBall) {
         const result =
           `${match.teamB} won by ${wicketsRemaining} wickets`;
 
-        await tx.match.update({
-          where: { id: MATCH_ID },
-          data: {
-            status: "completed",
-            currentInnings: 2,
-            winner: match.teamB,
-            result,
-          },
-        });
+        
 
         console.log(`MATCH COMPLETED: ${result}`);
       }
@@ -587,7 +579,7 @@ async function createNextBall(broadcastBall) {
 
   console.log(
     `Ball ${newBall.seq}: ${newBall.battingTeam} | ` +
-    `${newBall.innings}.${newBall.over + 1}.${newBall.ballInOver} | ` +
+    `${newBall.innings} | Over: ${newBall.over}.${newBall.ballInOver} | `
     `Batter: ${newBall.batter} | ` +
     `Bowler: ${newBall.bowler} | ` +
     `${newBall.totalRuns} run(s)` +
