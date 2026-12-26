@@ -47,6 +47,33 @@ export async function unsubscribeByEndpoint(endpoint) {
   return { ok: true };
 }
 
+// Delete a subscription but only if it belongs to the given user. Returns the
+// number of rows deleted (0 if not owned / not found).
+export async function unsubscribeForUser(userId, endpoint) {
+  const result = await prisma.pushSubscription.deleteMany({
+    where: { endpoint, userId },
+  });
+  return { ok: true, deleted: result.count };
+}
+
+// Remove a subscription by its id, scoped to the owner (IDOR protection).
+export async function unsubscribeByIdForUser(userId, id) {
+  const result = await prisma.pushSubscription.deleteMany({
+    where: { id, userId },
+  });
+  return { ok: true, deleted: result.count };
+}
+
+// Public-safe representation: never expose the push secrets (p256dh/auth).
+export function toPublicSubscription(sub) {
+  if (!sub) return null;
+  return {
+    id: sub.id,
+    matchId: sub.matchId,
+    createdAt: sub.createdAt,
+  };
+}
+
 export async function sendWicketPush(ball) {
   if (!isPushConfigured()) return { sent: 0, skipped: "push not configured" };
 

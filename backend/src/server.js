@@ -1,6 +1,7 @@
 
 import "dotenv/config";
 import express from "express";
+import helmet from "helmet";
 import cors from "cors";
 import { createServer } from "node:http";
 
@@ -9,13 +10,48 @@ import authRoutes from "./routes/auth.routes.js";
 import matchRoutes from "./routes/match.routes.js";
 import chatRoutes from "./routes/chat.routes.js";
 import pushRoutes from "./routes/push.routes.js";
+import { apiLimiter } from "./middleware/rateLimiters.js";
 import { ensureLiveDemoMatch } from "./services/demoSimulator.js";
 import { attachWebSocketServer } from "./websocket/liveServer.js";
 
 const app = express();
 
-app.use(cors());
-app.use(express.json());
+// ---------------------------------------------------------------------------
+// Security headers (helmet). The CSP allows the Vite dev server, the PWA
+// service worker scope, and WebSocket/connect to the API origin.
+// ---------------------------------------------------------------------------
+const allowedOrigins = (() => {
+  const raw =
+    process.env.CLIENT_ORIGINS ||
+    "http://localhost:5173,http://localhost:5174,https://krikbuzz-live-chi.vercel.app";
+  return raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+})();
+
+const corsOptions = {
+  origin(origin, callback) {
+    // Allow non-browser / no-origin requests (server-to-server, curl, health checks).
+    if (!origin) return callback(null, true);
+    if (allowedOrigins.includes(origin)) return callback(null, true);
+    const err = new Error("Not allowed by CORS");
+    err.status = 403;
+    return callback(err);
+  },
+  credentials: false,
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowedHeaders: ["Content-Type", "Authorization"],
+  optionsSuccessStatus: 204,
+};
+
+app.use(helmet());
+app.use(cors(corsOptions));
+app.use(express.json({ limit: "100kb" }));
+
+// Baseline limiter for all /api routes (generous; specific limiters are applied
+// per-route for sensitive endpoints).
+app.use("/api", apiLimiter);
 
 
 // Health check
@@ -30,6 +66,30 @@ app.use("/api/auth", authRoutes);
 app.use("/api/matches", matchRoutes);
 app.use("/api/matches", chatRoutes);
 app.use("/api", pushRoutes);
+
+// 404 for unknown API routes (no internal details).
+app.use("/api", (req, res) => {
+  res.status(404).json({ error: "Not found" });
+});
+
+// Central error handler: never leak stack traces or internal DB errors.
+app.use((err, req, res, next) => {
+  let status = err.status || err.statusCode || 500;
+  let message = err.message || "Internal server error";
+
+  if (err.type === "entity.too.large") {
+    status = 413;
+    message = "Request body too large.";
+  } else if (err.type === "entity.parse.failed") {
+    status = 400;
+    message = "Invalid JSON payload.";
+  } else if (status >= 500) {
+    console.error("Unhandled error:", err.name, err.message);
+    message = "Internal server error.";
+  }
+
+  res.status(status).json({ error: message });
+});
 
 // Create one HTTP server for Express and WebSockets
 const server = createServer(app);

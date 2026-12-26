@@ -4,6 +4,7 @@ import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { prisma } from "../config/prisma.js";
 import { authenticateToken } from "../middleware/auth.middleware.js";
+import { loginLimiter, signupLimiter } from "../middleware/rateLimiters.js";
 
 const router = express.Router();
 
@@ -31,7 +32,7 @@ function publicUser(user) {
 }
 
 // POST /api/auth/signup
-router.post("/signup", async (req, res) => {
+router.post("/signup", signupLimiter, async (req, res) => {
   try {
     const { name, email, password } = req.body;
 
@@ -93,7 +94,7 @@ router.post("/signup", async (req, res) => {
 });
 
 // POST /api/auth/login
-router.post("/login", async (req, res) => {
+router.post("/login", loginLimiter, async (req, res) => {
   try {
     const { email, password } = req.body;
 

@@ -2491,3 +2491,29 @@
     min-height: 44px;
   }
 }
+
+/* Current-striker marker (*) */
+.striker-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--cyan);
+  color: #06121f;
+  font-size: 12px;
+  font-weight: 900;
+  line-height: 1;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.striker-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+}

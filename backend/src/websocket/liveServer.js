@@ -6,15 +6,23 @@ import { sendWicketPush } from "../services/push.service.js";
 // Shared connections for all matches.
 const clientsByMatch = new Map();
 
+// Hard caps to prevent a single client/misconfiguration from exhausting the server.
+const MAX_GLOBAL_CLIENTS = 20000;
+const MAX_CLIENTS_PER_MATCH = 5000;
+const MAX_REPLAY_BALLS = 200; // cap replay burst for a reconnecting client
+const HEARTBEAT_MS = 30000;
+
 export function attachWebSocketServer(server) {
   const wss = new WebSocketServer({ noServer: true });
 
   function registerClient(matchId, socket, since) {
     const client = {
+      matchId,
       socket,
       ready: false,
       pending: [],
       lastSeq: since,
+      isAlive: true,
     };
 
     if (!clientsByMatch.has(matchId)) {
@@ -78,7 +86,13 @@ export function attachWebSocketServer(server) {
   server.broadcastBall = broadcastBall;
 
   server.on("upgrade", (request, socket, head) => {
-    const url = new URL(request.url, "http://localhost");
+    let url;
+    try {
+      url = new URL(request.url, "http://localhost");
+    } catch {
+      socket.destroy();
+      return;
+    }
 
     if (url.pathname !== "/ws") {
       socket.destroy();
@@ -87,9 +101,21 @@ export function attachWebSocketServer(server) {
 
     const matchId = url.searchParams.get("matchId");
     const sinceValue = url.searchParams.get("since") ?? "0";
-    const since = Number(sinceValue);
 
-    if (!matchId || !Number.isSafeInteger(since) || since < 0) {
+    if (!matchId || matchId.length > 64) {
+      socket.destroy();
+      return;
+    }
+
+    const since = Number(sinceValue);
+    if (!Number.isSafeInteger(since) || since < 0) {
+      socket.destroy();
+      return;
+    }
+
+    // Global + per-match connection caps (return 403-ish via close after upgrade).
+    if (countGlobalClients() >= MAX_GLOBAL_CLIENTS) {
+      socket.write("HTTP/1.1 503 Service Unavailable\r\n\r\n");
       socket.destroy();
       return;
     }
@@ -98,6 +124,12 @@ export function attachWebSocketServer(server) {
       wss.emit("connection", ws, matchId, since);
     });
   });
+
+  function countGlobalClients() {
+    let total = 0;
+    for (const clients of clientsByMatch.values()) total += clients.size;
+    return total;
+  }
 
   wss.on("connection", async (ws, matchId, since) => {
     let client;
@@ -113,17 +145,32 @@ export function attachWebSocketServer(server) {
         return;
       }
 
+      const perMatch = clientsByMatch.get(matchId)?.size ?? 0;
+      if (perMatch >= MAX_CLIENTS_PER_MATCH) {
+        ws.close(1013, "Too many connections");
+        return;
+      }
+
       client = registerClient(matchId, ws, since);
+
+      // Heartbeat: detect dead connections and reap them.
+      ws.isAlive = true;
+      ws.on("pong", () => {
+        ws.isAlive = true;
+      });
 
       ws.on("close", () => removeClient(matchId, client));
       ws.on("error", () => removeClient(matchId, client));
 
+      // Cap the replay to avoid huge bursts; the client can reconnect with a
+      // higher `since` if it needs older data.
       const missedBalls = await prisma.ball.findMany({
         where: {
           matchId,
           seq: { gt: since },
         },
         orderBy: { seq: "asc" },
+        take: MAX_REPLAY_BALLS,
       });
 
       for (const ball of missedBalls) {
@@ -141,9 +188,8 @@ export function attachWebSocketServer(server) {
 
       client.pending = [];
       client.ready = true;
-
     } catch (error) {
-      console.error("WebSocket connection error:", error);
+      console.error("WebSocket connection error:", error.message);
 
       if (client) removeClient(matchId, client);
 
@@ -152,6 +198,27 @@ export function attachWebSocketServer(server) {
       }
     }
   });
+
+  // Heartbeat interval to terminate stalled connections.
+  const heartbeatInterval = setInterval(() => {
+    for (const clients of clientsByMatch.values()) {
+      for (const client of clients) {
+        if (client.isAlive === false) {
+          client.socket.terminate();
+          removeClient(client.matchId, client);
+          continue;
+        }
+        client.isAlive = false;
+        try {
+          client.socket.ping();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, HEARTBEAT_MS);
+
+  wss.on("close", () => clearInterval(heartbeatInterval));
 
   console.log("WebSocket server attached at /ws");
 

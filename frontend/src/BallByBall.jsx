@@ -109,6 +109,9 @@ export default function BallByBall({ matchId = "demo" }) {
   // balls is already newest-first; preview shows the latest 10 on top.
   const visibleBalls = showAll ? balls : balls.slice(0, PREVIEW_COUNT);
 
+  // The latest delivery is bowled to the current striker, so mark its batter.
+  const latestSeq = balls.length > 0 ? balls[0].seq : null;
+
   const toggleShowAll = () => setShowAll((prev) => !prev);
 
   return (
@@ -121,7 +124,10 @@ export default function BallByBall({ matchId = "demo" }) {
           <p className="card-subtitle">
             {showAll
               ? `All ${balls.length} deliveries`
-              : `Latest ${Math.min(PREVIEW_COUNT, balls.length)} of ${balls.length} deliveries`}
+              : `Latest ${Math.min(PREVIEW_COUNT, balls.length)} of ${balls.length} deliveries`}{" "}
+            <span className="striker-legend">
+              <span className="striker-badge">*</span> current striker
+            </span>
           </p>
         </div>
         <span className="live-pill">
@@ -163,6 +169,11 @@ export default function BallByBall({ matchId = "demo" }) {
               <div className="ball-main">
                 <div className="ball-batter">
                   <span className="ball-batter-name">{ball.batter}</span>
+                  {ball.seq === latestSeq && (
+                    <span className="striker-badge" title="Current striker">
+                      *
+                    </span>
+                  )}
                   <span className="ball-bowler">vs {ball.bowler}</span>
                 </div>
                 <p className="ball-commentary">{ball.commentary}</p>

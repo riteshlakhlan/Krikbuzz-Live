@@ -1,8 +1,9 @@
 
 import express from "express";
 import { prisma } from "../config/prisma.js";
-import { authenticateToken, requireRole } from "../middleware/auth.middleware.js";
+import { authenticateToken, requireAdminDb } from "../middleware/auth.middleware.js";
 import { askMatchQuestion } from "../services/askMatch.service.js";
+import { askLimiter, predictLimiter } from "../middleware/rateLimiters.js";
 import {
   startMatchSimulator,
   stopMatchSimulator,
@@ -200,7 +201,7 @@ router.get("/", async (req, res) => {
 router.post(
   "/",
   authenticateToken,
-  requireRole("admin"),
+  requireAdminDb,
   async (req, res) => {
     try {
       const { data, errors } = normalizeMatchPayload(req.body);
@@ -288,7 +289,7 @@ router.post(
 router.put(
   "/:id",
   authenticateToken,
-  requireRole("admin"),
+  requireAdminDb,
   async (req, res) => {
     try {
       const existing = await prisma.match.findUnique({
@@ -366,7 +367,7 @@ router.put(
 router.post(
   "/:id/start",
   authenticateToken,
-  requireRole("admin"),
+  requireAdminDb,
   async (req, res) => {
     try {
       const match = await prisma.match.findUnique({
@@ -436,7 +437,7 @@ router.post(
 router.post(
   "/:id/complete",
   authenticateToken,
-  requireRole("admin"),
+  requireAdminDb,
   async (req, res) => {
     try {
       const match = await prisma.match.findUnique({
@@ -1095,7 +1096,7 @@ if (match.status === "completed" && (!winner || !result)) {
 
 // POST /api/matches/:id/predictions
 // Submit prediction for next unstarted over
-router.post("/:id/predictions", authenticateToken, async (req, res) => {
+router.post("/:id/predictions", authenticateToken, predictLimiter, async (req, res) => {
   try {
     const matchId = req.params.id;
     const userId = req.user.id;
@@ -1271,28 +1272,33 @@ router.get("/:id/leaderboard", async (req, res) => {
 });
 
 // POST /api/matches/:id/ask
-router.post("/:id/ask", async (req, res) => {
+router.post("/:id/ask", askLimiter, async (req, res) => {
   try {
-    const { question } = req.body;
+    const { question } = req.body || {};
 
     if (
       typeof question !== "string" ||
       !question.trim() ||
-      question.trim().length > 500
+      question.length > 500
     ) {
       return res.status(400).json({
         error: "Question is required and must be under 500 characters.",
       });
     }
 
-    const result = await askMatchQuestion(
-      req.params.id,
-      question.trim()
-    );
+    const clean = question
+      .replace(/[\u0000-\u001F\u007F]/g, " ")
+      .trim();
+
+    if (clean.length === 0) {
+      return res.status(400).json({ error: "Question contains invalid characters." });
+    }
+
+    const result = await askMatchQuestion(req.params.id, clean);
 
     return res.status(200).json(result);
   } catch (error) {
-    console.error("Ask Match error:", error);
+    console.error("Ask Match error:", error.message);
 
     if (error.message === "Match not found") {
       return res.status(404).json({ error: error.message });
@@ -1309,7 +1315,7 @@ router.post("/:id/ask", async (req, res) => {
 router.get(
   "/:id/simulator/status",
   authenticateToken,
-  requireRole("admin"),
+  requireAdminDb,
   async (req, res) => {
     try {
       const match = await prisma.match.findUnique({
@@ -1337,7 +1343,7 @@ router.get(
 router.post(
   "/:id/simulator/start",
   authenticateToken,
-  requireRole("admin"),
+  requireAdminDb,
   async (req, res) => {
     try {
       const match = await prisma.match.findUnique({
@@ -1377,7 +1383,7 @@ router.post(
 router.post(
   "/:id/simulator/stop",
   authenticateToken,
-  requireRole("admin"),
+  requireAdminDb,
   async (req, res) => {
     try {
       const match = await prisma.match.findUnique({

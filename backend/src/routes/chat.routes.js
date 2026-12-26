@@ -3,6 +3,7 @@ import express from "express";
 import { prisma } from "../config/prisma.js";
 import { authenticateToken } from "../middleware/auth.middleware.js";
 import { chatRateLimit } from "../middleware/chatRateLimit.middleware.js";
+import { chatLimiter } from "../middleware/rateLimiters.js";
 import { moderateChatMessage } from "../services/chatModeration.service.js";
 import { broadcastChatMessage } from "../websocket/liveServer.js";
 
@@ -35,6 +36,7 @@ router.get("/:id/chat", async (req, res) => {
 router.post(
   "/:id/chat",
   authenticateToken,
+  chatLimiter,
   chatRateLimit,
   async (req, res) => {
     try {
