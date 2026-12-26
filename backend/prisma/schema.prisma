@@ -26,9 +26,10 @@ model User {
   role         UserRole     @default(fan)
   chatMessages ChatMessage[]
 
-  predictions  Prediction[]
+predictions  Prediction[]
+  pushSubscriptions PushSubscription[]
 
-  createdAt    DateTime     @default(now())
+  createdAt    DateTime @default(now())
   updatedAt    DateTime     @updatedAt
 }
 
@@ -53,6 +54,10 @@ model Match {
   teamA          String
   teamB          String
   venue          String?
+  format         String       @default("T20")
+  competition    String?
+  startTime      DateTime?
+  matchDate      DateTime?
   status         MatchStatus  @default(scheduled)
   currentInnings Int          @default(1)
   isDemo         Boolean      @default(false)
@@ -61,6 +66,7 @@ model Match {
 
   balls          Ball[]
   predictions    Prediction[]
+  inningsSummaries InningsSummary[]
 
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
@@ -98,6 +104,35 @@ model Ball {
 
   @@unique([matchId, seq])
   @@index([matchId, innings, over])
+}
+
+model PushSubscription {
+  id        String   @id @default(uuid())
+  userId    String?
+  matchId   String?
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([matchId])
+  @@index([userId])
+}
+
+model InningsSummary {
+  id        String   @id @default(uuid())
+  matchId   String
+  innings   Int
+  summary   String?
+  highlights String[]
+  createdAt DateTime @default(now())
+
+  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, innings])
+  @@index([matchId])
 }
 
 model Prediction {

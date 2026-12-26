@@ -4,12 +4,179 @@ import { prisma } from "../config/prisma.js";
 import { authenticateToken, requireRole } from "../middleware/auth.middleware.js";
 import { askMatchQuestion } from "../services/askMatch.service.js";
 import {
-  startDemoSimulator,
-  stopDemoSimulator,
-  getSimulatorStatus,
+  startMatchSimulator,
+  stopMatchSimulator,
+  getMatchSimulatorStatus,
+  ensureLiveDemoMatch,
 } from "../services/demoSimulator.js";
 
 const router = express.Router();
+
+const FORMAT_VALUES = ["T20", "ODI", "Test"];
+
+function parseDate(value) {
+  if (value === undefined || value === null || value === "") return null;
+
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value;
+
+  if (typeof value !== "string") return null;
+
+  const trimmed = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return null;
+
+  const date = new Date(`${trimmed}T00:00:00.000Z`);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function parseTime(value) {
+  if (value === undefined || value === null || value === "") return null;
+
+  if (typeof value !== "string" || !/^\d{2}:\d{2}$/.test(value.trim())) {
+    return null;
+  }
+
+  const [hours, minutes] = value.trim().split(":").map(Number);
+  if (hours > 23 || minutes > 59) return null;
+
+  return `${hours.toString().padStart(2, "0")}:${minutes
+    .toString()
+    .padStart(2, "0")}`;
+}
+
+function toStartDateTime(date, time) {
+  if (!date || !time) return null;
+
+  const [hours, minutes] = time.split(":").map(Number);
+  return new Date(
+    date.getUTCFullYear(),
+    date.getUTCMonth(),
+    date.getUTCDate(),
+    hours,
+    minutes,
+    0,
+    0
+  );
+}
+
+function normalizeMatchPayload(body, { partial = false } = {}) {
+  const errors = [];
+  const data = {};
+
+  const requireString = (field, label, minLength = 1, maxLength = 80) => {
+    if (!partial || body[field] !== undefined) {
+      if (typeof body[field] !== "string") {
+        errors.push(`${label} must be text.`);
+        return null;
+      }
+      const trimmed = body[field].trim();
+      if (trimmed.length < minLength) {
+        errors.push(`${label} is required.`);
+        return null;
+      }
+      if (trimmed.length > maxLength) {
+        errors.push(`${label} must be at most ${maxLength} characters.`);
+        return null;
+      }
+      data[field] = trimmed;
+    }
+    return data[field] ?? null;
+  };
+
+  requireString("teamA", "Team A name");
+  requireString("teamB", "Team B name");
+
+  if (data.teamA && data.teamB && data.teamA.toLowerCase() === data.teamB.toLowerCase()) {
+    errors.push("Team A and Team B must be different.");
+  }
+
+  if (!partial || body.venue !== undefined) {
+    if (body.venue !== undefined && body.venue !== null) {
+      if (typeof body.venue !== "string") {
+        errors.push("Venue must be text.");
+      } else if (body.venue.trim().length > 120) {
+        errors.push("Venue must be at most 120 characters.");
+      } else {
+        data.venue = body.venue.trim() || null;
+      }
+    } else {
+      data.venue = null;
+    }
+  }
+
+  if (!partial || body.format !== undefined) {
+    if (typeof body.format !== "string" || !FORMAT_VALUES.includes(body.format.trim().toUpperCase())) {
+      errors.push("Match format must be one of T20, ODI or Test.");
+    } else {
+      data.format = body.format.trim().toUpperCase();
+    }
+  }
+
+  if (!partial || body.competition !== undefined) {
+    if (body.competition !== undefined && body.competition !== null) {
+      if (typeof body.competition !== "string") {
+        errors.push("Competition must be text.");
+      } else if (body.competition.trim().length > 120) {
+        errors.push("Competition must be at most 120 characters.");
+      } else {
+        data.competition = body.competition.trim() || null;
+      }
+    } else {
+      data.competition = null;
+    }
+  }
+
+  if (!partial || body.matchDate !== undefined) {
+    const date = parseDate(body.matchDate);
+    if (body.matchDate !== undefined && body.matchDate !== null && !date) {
+      errors.push("Match date must be a valid date in YYYY-MM-DD format.");
+    } else {
+      data.matchDate = date;
+    }
+  }
+
+  if (!partial || body.startTime !== undefined) {
+    const time = parseTime(body.startTime);
+    if (body.startTime !== undefined && body.startTime !== null && !time) {
+      errors.push("Start time must be in HH:MM 24-hour format.");
+    } else {
+      data.startTime = time;
+    }
+  }
+
+  if (!partial || body.status !== undefined) {
+    if (
+      typeof body.status !== "string" ||
+      !["scheduled", "live", "completed"].includes(body.status)
+    ) {
+      errors.push("Initial status must be Scheduled or Live.");
+    } else {
+      data.status = body.status;
+    }
+  }
+
+  if (!partial && data.status === "live" && (!data.matchDate || !data.startTime)) {
+    errors.push("Start date and time are required to start a match.");
+  }
+
+  return { data, errors };
+}
+
+const cleanMatch = (match) => ({
+  id: match.id,
+  teamA: match.teamA,
+  teamB: match.teamB,
+  venue: match.venue,
+  format: match.format,
+  competition: match.competition,
+  matchDate: match.matchDate,
+  startTime: match.startTime,
+  status: match.status,
+  currentInnings: match.currentInnings,
+  isDemo: match.isDemo,
+  winner: match.winner,
+  result: match.result,
+  createdAt: match.createdAt,
+});
 
 // GET /api/matches
 // Get all matches
@@ -19,12 +186,505 @@ router.get("/", async (req, res) => {
       orderBy: { createdAt: "desc" },
     });
 
-    return res.status(200).json({ matches });
+    return res.status(200).json({ matches: matches.map(cleanMatch) });
   } catch (error) {
     console.error("Get matches error:", error);
     return res.status(500).json({
       error: "Unable to retrieve matches",
     });
+  }
+});
+
+// POST /api/matches
+// Admin-only: Create a new match
+router.post(
+  "/",
+  authenticateToken,
+  requireRole("admin"),
+  async (req, res) => {
+    try {
+      const { data, errors } = normalizeMatchPayload(req.body);
+
+      if (errors.length > 0) {
+        return res.status(400).json({
+          error: errors[0],
+          errors,
+        });
+      }
+
+      const startDateTime = toStartDateTime(data.matchDate, data.startTime);
+
+      if (data.status === "live" && (!startDateTime || Number.isNaN(startDateTime.getTime()))) {
+        return res.status(400).json({
+          error: "Start date and time are required to start a match.",
+        });
+      }
+
+      // Store the start date and time as a single UTC datetime.
+      const startTimeDateTime = toStartDateTime(data.matchDate, data.startTime);
+
+      const match = await prisma.match.create({
+        data: {
+          teamA: data.teamA,
+          teamB: data.teamB,
+          venue: data.venue ?? null,
+          format: data.format ?? "T20",
+          competition: data.competition ?? null,
+          matchDate: data.matchDate ?? null,
+          startTime: startTimeDateTime ?? null,
+          status: data.status ?? "scheduled",
+          currentInnings: 1,
+          isDemo: false,
+        },
+        select: {
+          id: true,
+          teamA: true,
+          teamB: true,
+          venue: true,
+          format: true,
+          competition: true,
+          matchDate: true,
+          startTime: true,
+          status: true,
+          currentInnings: true,
+          isDemo: true,
+          winner: true,
+          result: true,
+          createdAt: true,
+        },
+      });
+
+      // If the match is created as live, start its simulator immediately.
+      if (match.status === "live") {
+        try {
+          await startMatchSimulator(match.id, req.app.locals.broadcastBall);
+        } catch (simError) {
+          console.error("Could not start simulator for new match:", match.id, simError.message);
+        }
+      }
+
+      return res.status(201).json({
+        message: "Match created successfully",
+        match: cleanMatch(match),
+      });
+    } catch (error) {
+      if (error.code === "P2002") {
+        return res.status(409).json({
+          error: "A match with these details already exists.",
+        });
+      }
+
+      console.error("Create match error:", error);
+      return res.status(500).json({
+        error: "Unable to create match",
+      });
+    }
+  }
+);
+
+
+// PUT /api/matches/:id
+// Admin-only: Edit an existing match
+router.put(
+  "/:id",
+  authenticateToken,
+  requireRole("admin"),
+  async (req, res) => {
+    try {
+      const existing = await prisma.match.findUnique({
+        where: { id: req.params.id },
+      });
+
+      if (!existing) {
+        return res.status(404).json({ error: "Match not found" });
+      }
+
+      if (existing.status === "completed") {
+        return res.status(409).json({
+          error: "Completed matches cannot be edited",
+        });
+      }
+
+      const { data, errors } = normalizeMatchPayload(req.body, { partial: true });
+
+      if (errors.length > 0) {
+        return res.status(400).json({
+          error: errors[0],
+          errors,
+        });
+      }
+
+      const startDateTime = toStartDateTime(data.matchDate, data.startTime);
+
+      const updated = await prisma.match.update({
+        where: { id: req.params.id },
+        data: {
+          teamA: data.teamA ?? existing.teamA,
+          teamB: data.teamB ?? existing.teamB,
+          venue: data.venue !== undefined ? data.venue : existing.venue,
+          format: data.format ?? existing.format,
+          competition:
+            data.competition !== undefined
+              ? data.competition
+              : existing.competition,
+          matchDate: data.matchDate !== undefined ? data.matchDate : existing.matchDate,
+          startTime: startDateTime ?? existing.startTime,
+        },
+        select: {
+          id: true,
+          teamA: true,
+          teamB: true,
+          venue: true,
+          format: true,
+          competition: true,
+          matchDate: true,
+          startTime: true,
+          status: true,
+          currentInnings: true,
+          isDemo: true,
+          winner: true,
+          result: true,
+          createdAt: true,
+        },
+      });
+
+      return res.status(200).json({
+        message: "Match updated successfully",
+        match: cleanMatch(updated),
+      });
+    } catch (error) {
+      console.error("Update match error:", error);
+      return res.status(500).json({
+        error: "Unable to update match",
+      });
+    }
+  }
+);
+
+// POST /api/matches/:id/start
+// Admin-only: Start (set live) a scheduled match
+router.post(
+  "/:id/start",
+  authenticateToken,
+  requireRole("admin"),
+  async (req, res) => {
+    try {
+      const match = await prisma.match.findUnique({
+        where: { id: req.params.id },
+      });
+
+      if (!match) {
+        return res.status(404).json({ error: "Match not found" });
+      }
+
+      if (match.status === "completed") {
+        return res.status(409).json({
+          error: "Cannot start a completed match",
+        });
+      }
+
+      if (match.status === "live") {
+        return res.status(200).json({
+          message: "Match is already live",
+          match: cleanMatch(match),
+        });
+      }
+
+      const updated = await prisma.match.update({
+        where: { id: req.params.id },
+        data: { status: "live" },
+        select: {
+          id: true,
+          teamA: true,
+          teamB: true,
+          venue: true,
+          format: true,
+          competition: true,
+          matchDate: true,
+          startTime: true,
+          status: true,
+          currentInnings: true,
+          isDemo: true,
+          winner: true,
+          result: true,
+          createdAt: true,
+        },
+      });
+
+      // Start the ball simulator so the match actually produces live deliveries.
+      try {
+        await startMatchSimulator(req.params.id, req.app.locals.broadcastBall);
+      } catch (simError) {
+        console.error("Could not start simulator for match:", req.params.id, simError.message);
+      }
+
+      return res.status(200).json({
+        message: "Match started successfully",
+        match: cleanMatch(updated),
+      });
+    } catch (error) {
+      console.error("Start match error:", error);
+      return res.status(500).json({
+        error: "Unable to start match",
+      });
+    }
+  }
+);
+
+// POST /api/matches/:id/complete
+// Admin-only: Complete a match and persist a winner/result
+router.post(
+  "/:id/complete",
+  authenticateToken,
+  requireRole("admin"),
+  async (req, res) => {
+    try {
+      const match = await prisma.match.findUnique({
+        where: { id: req.params.id },
+      });
+
+      if (!match) {
+        return res.status(404).json({ error: "Match not found" });
+      }
+
+      if (match.status === "completed") {
+        return res.status(200).json({
+          message: "Match is already completed",
+          match: cleanMatch(match),
+        });
+      }
+
+      const balls = await prisma.ball.findMany({
+        where: { matchId: match.id },
+        orderBy: [
+          { innings: "asc" },
+          { seq: "asc" },
+        ],
+        select: { innings: true, totalRuns: true, isWicket: true },
+      });
+
+      let winner = match.winner;
+      let result = match.result;
+
+      if (balls.length > 0) {
+        const inningsTotals = new Map();
+
+        for (const ball of balls) {
+          const current = inningsTotals.get(ball.innings) ?? {
+            runs: 0,
+            wickets: 0,
+          };
+          current.runs += ball.totalRuns;
+          if (ball.isWicket) current.wickets += 1;
+          inningsTotals.set(ball.innings, current);
+        }
+
+        const inningsList = Array.from(inningsTotals.entries())
+          .sort(([a], [b]) => a - b)
+          .map(([innings, totals]) => ({ innings, ...totals }));
+
+        if (inningsList.length === 1) {
+          winner = inningsList[0].innings === 1 ? match.teamB : match.teamA;
+          result = `${winner} won by ${10 - inningsList[0].wickets} wickets`;
+        } else if (inningsList.length >= 2) {
+          const first = inningsList[0];
+          const second = inningsList[inningsList.length - 1];
+
+          if (second.runs > first.runs) {
+            winner = second.innings === 1 ? match.teamB : match.teamA;
+            result = `${winner} won by ${10 - second.wickets} wickets`;
+          } else if (first.runs > second.runs) {
+            winner = first.innings === 1 ? match.teamA : match.teamB;
+            result = `${winner} won by ${first.runs - second.runs} runs`;
+          } else {
+            result = "Match tied";
+          }
+        }
+      }
+
+      const updated = await prisma.match.update({
+        where: { id: match.id },
+        data: {
+          status: "completed",
+          winner: winner ?? null,
+          result: result ?? "Match completed",
+        },
+        select: {
+          id: true,
+          teamA: true,
+          teamB: true,
+          venue: true,
+          format: true,
+          competition: true,
+          matchDate: true,
+          startTime: true,
+          status: true,
+          currentInnings: true,
+          isDemo: true,
+          winner: true,
+          result: true,
+          createdAt: true,
+        },
+      });
+
+      return res.status(200).json({
+        message: "Match completed successfully",
+        match: cleanMatch(updated),
+      });
+    } catch (error) {
+      console.error("Complete match error:", error);
+      return res.status(500).json({
+        error: "Unable to complete match",
+      });
+    }
+  }
+);
+
+
+// GET /api/matches/live
+// Public: return the most recently updated live match (real match preferred,
+// falling back to the demo match), with its score and recent deliveries.
+router.get("/live", async (req, res) => {
+  try {
+    const baseSelect = {
+      id: true,
+      teamA: true,
+      teamB: true,
+      venue: true,
+      format: true,
+      competition: true,
+      matchDate: true,
+      startTime: true,
+      status: true,
+      currentInnings: true,
+      isDemo: true,
+      winner: true,
+      result: true,
+      createdAt: true,
+    };
+
+    // Prefer a real (non-demo) live match, most recently updated first.
+    let match = await prisma.match.findFirst({
+      where: { status: "live", isDemo: false },
+      orderBy: { updatedAt: "desc" },
+      select: baseSelect,
+    });
+
+    // Fall back to the live demo match.
+    if (!match) {
+      match = await prisma.match.findFirst({
+        where: { status: "live", isDemo: true },
+        orderBy: { updatedAt: "desc" },
+        select: baseSelect,
+      });
+    }
+
+    // If no match is live, surface the most recently completed match so the
+    // dashboard can show who won.
+    if (!match) {
+      match = await prisma.match.findFirst({
+        where: { status: "completed" },
+        orderBy: { updatedAt: "desc" },
+        select: baseSelect,
+      });
+    }
+
+    if (!match) {
+      return res.status(404).json({ error: "No match available" });
+    }
+
+    // Fast aggregates per innings (avoids loading every delivery).
+    const grouped = await prisma.ball.groupBy({
+      by: ["innings"],
+      where: { matchId: match.id },
+      _sum: { totalRuns: true },
+      _count: { _all: true },
+    });
+
+    // Wickets per innings.
+    const wicketGroups = await prisma.ball.groupBy({
+      by: ["innings"],
+      where: { matchId: match.id, isWicket: true },
+      _count: { _all: true },
+    });
+
+    // Legal balls per innings (for overs/run rate).
+    const legalGroups = await prisma.ball.groupBy({
+      by: ["innings"],
+      where: { matchId: match.id, isLegal: true },
+      _count: { _all: true },
+    });
+
+    const wicketByInnings = new Map(wicketGroups.map((g) => [g.innings, g._count._all]));
+    const legalByInnings = new Map(legalGroups.map((g) => [g.innings, g._count._all]));
+
+    // Batting team per innings (groupBy innings+battingTeam; one row per innings).
+    const teamGroups = await prisma.ball.groupBy({
+      by: ["innings", "battingTeam"],
+      where: { matchId: match.id },
+      _count: { _all: true },
+    });
+    const teamByInnings = new Map(
+      teamGroups.map((g) => [g.innings, g.battingTeam])
+    );
+
+    const innings = grouped.map((g) => {
+      const inningsNumber = g.innings;
+      const totalRuns = g._sum.totalRuns ?? 0;
+      const legalBalls = legalByInnings.get(inningsNumber) ?? 0;
+      const wickets = wicketByInnings.get(inningsNumber) ?? 0;
+      return {
+        innings: inningsNumber,
+        battingTeam: teamByInnings.get(inningsNumber) || null,
+        runs: totalRuns,
+        wickets,
+        legalBalls,
+        overs: `${Math.floor(legalBalls / 6)}.${legalBalls % 6}`,
+        runRate: legalBalls > 0 ? Number((totalRuns / (legalBalls / 6)).toFixed(2)) : 0,
+      };
+    });
+
+    const recentBalls = await prisma.ball.findMany({
+      where: { matchId: match.id },
+      orderBy: { seq: "desc" },
+      take: 10,
+      select: {
+        seq: true,
+        innings: true,
+        over: true,
+        ballInOver: true,
+        battingTeam: true,
+        batter: true,
+        bowler: true,
+        runsBatter: true,
+        extras: true,
+        totalRuns: true,
+        extraType: true,
+        isLegal: true,
+        isWicket: true,
+        wicketType: true,
+        commentary: true,
+      },
+    });
+
+    const latestSeq = recentBalls.length > 0 ? recentBalls[0].seq : 0;
+
+    const summaries = await prisma.inningsSummary.findMany({
+      where: { matchId: match.id },
+      orderBy: { innings: "asc" },
+    });
+
+    return res.status(200).json({
+      match: cleanMatch(match),
+      innings,
+      latestBalls: recentBalls.length > 0 ? [recentBalls[0]] : [],
+      latestSeq,
+      recentBalls: recentBalls.reverse(),
+      summaries,
+    });
+  } catch (error) {
+    console.error("Live match error:", error);
+    return res.status(500).json({ error: "Unable to retrieve live match" });
   }
 });
 
@@ -406,6 +1066,11 @@ if (match.status === "completed" && (!winner || !result)) {
     });
   }
 }
+    const summaries = await prisma.inningsSummary.findMany({
+      where: { matchId: match.id },
+      orderBy: { innings: "asc" },
+    });
+
     return res.status(200).json({
       match: {
         id: match.id,
@@ -417,6 +1082,7 @@ if (match.status === "completed" && (!winner || !result)) {
         result,
       },
       innings: Object.values(inningsScores),
+      summaries,
     });
   } catch (error) {
     console.error("Get score error:", error);
@@ -638,70 +1304,106 @@ router.post("/:id/ask", async (req, res) => {
   }
 });
 
-// Admin-only: Check simulator status
+
+// GET /api/matches/:id/simulator/status
 router.get(
   "/:id/simulator/status",
   authenticateToken,
   requireRole("admin"),
-  (req, res) => {
-    if (req.params.id !== "demo") {
-      return res.status(404).json({
-        error: "Demo match not found",
+  async (req, res) => {
+    try {
+      const match = await prisma.match.findUnique({
+        where: { id: req.params.id },
+        select: { id: true, status: true },
       });
-    }
 
-    return res.json(getSimulatorStatus());
+      if (!match) {
+        return res.status(404).json({ error: "Match not found" });
+      }
+
+      return res.json({
+        matchId: match.id,
+        matchStatus: match.status,
+        ...getMatchSimulatorStatus(match.id),
+      });
+    } catch (error) {
+      console.error("Simulator status error:", error);
+      return res.status(500).json({ error: "Unable to get simulator status" });
+    }
   }
 );
 
-// Admin-only: Start simulator
+// POST /api/matches/:id/simulator/start
 router.post(
   "/:id/simulator/start",
   authenticateToken,
   requireRole("admin"),
   async (req, res) => {
     try {
-      if (req.params.id !== "demo") {
-        return res.status(404).json({
-          error: "Demo match not found",
+      const match = await prisma.match.findUnique({
+        where: { id: req.params.id },
+      });
+
+      if (!match) {
+        return res.status(404).json({ error: "Match not found" });
+      }
+
+      if (match.status === "completed") {
+        return res.status(400).json({
+          error: "Cannot start a completed match",
         });
       }
 
-      await startDemoSimulator(req.app.locals.broadcastBall);
+      const result = await startMatchSimulator(
+        match.id,
+        req.app.locals.broadcastBall
+      );
 
       return res.json({
-        message: "Demo simulator started",
-        ...getSimulatorStatus(),
+        message: "Match simulator started successfully",
+        matchId: match.id,
+        ...result,
       });
     } catch (error) {
       console.error("Simulator start error:", error);
-
       return res.status(500).json({
-        error: "Unable to start simulator",
+        error: error.message || "Unable to start simulator",
       });
     }
   }
 );
 
-// Admin-only: Stop simulator
+// POST /api/matches/:id/simulator/stop
 router.post(
   "/:id/simulator/stop",
   authenticateToken,
   requireRole("admin"),
-  (req, res) => {
-    if (req.params.id !== "demo") {
-      return res.status(404).json({
-        error: "Demo match not found",
+  async (req, res) => {
+    try {
+      const match = await prisma.match.findUnique({
+        where: { id: req.params.id },
+        select: { id: true },
+      });
+
+      if (!match) {
+        return res.status(404).json({ error: "Match not found" });
+      }
+
+      const result = stopMatchSimulator(match.id);
+
+      return res.json({
+        message: "Match simulator stopped",
+        matchId: match.id,
+        ...result,
+      });
+    } catch (error) {
+      console.error("Simulator stop error:", error);
+      return res.status(500).json({
+        error: "Unable to stop simulator",
       });
     }
-
-    stopDemoSimulator();
-
-    return res.json({
-      message: "Demo simulator stopped",
-      ...getSimulatorStatus(),
-    });
   }
 );
+
 
 export default router;

@@ -1,6 +1,7 @@
 
 import { WebSocketServer, WebSocket } from "ws";
 import { prisma } from "../config/prisma.js";
+import { sendWicketPush } from "../services/push.service.js";
 
 // Shared connections for all matches.
 const clientsByMatch = new Map();
@@ -51,16 +52,25 @@ export function attachWebSocketServer(server) {
   }
 
   // Broadcast a saved cricket delivery.
-  function broadcastBall(ball) {
+  async function broadcastBall(ball) {
     const clients = clientsByMatch.get(ball.matchId);
 
-    if (!clients) return;
+    if (clients) {
+      for (const client of clients) {
+        if (client.ready) {
+          sendBall(client, ball);
+        } else {
+          client.pending.push(ball);
+        }
+      }
+    }
 
-    for (const client of clients) {
-      if (client.ready) {
-        sendBall(client, ball);
-      } else {
-        client.pending.push(ball);
+    // Fire a web-push notification when a wicket falls (best-effort).
+    if (ball.isWicket) {
+      try {
+        await sendWicketPush(ball);
+      } catch (error) {
+        console.error("Wicket push error:", error.message);
       }
     }
   }

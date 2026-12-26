@@ -8,7 +8,8 @@ import { prisma } from "./config/prisma.js";
 import authRoutes from "./routes/auth.routes.js";
 import matchRoutes from "./routes/match.routes.js";
 import chatRoutes from "./routes/chat.routes.js";
-import { startDemoSimulator } from "./services/demoSimulator.js";
+import pushRoutes from "./routes/push.routes.js";
+import { ensureLiveDemoMatch } from "./services/demoSimulator.js";
 import { attachWebSocketServer } from "./websocket/liveServer.js";
 
 const app = express();
@@ -28,6 +29,7 @@ app.get("/api/health", (req, res) => {
 app.use("/api/auth", authRoutes);
 app.use("/api/matches", matchRoutes);
 app.use("/api/matches", chatRoutes);
+app.use("/api", pushRoutes);
 
 // Create one HTTP server for Express and WebSockets
 const server = createServer(app);
@@ -45,8 +47,8 @@ async function startServer() {
 
     const PORT = process.env.PORT || 5000;
 
-    // Start the demo simulator with the broadcaster
-    await startDemoSimulator(broadcastBall);
+    // Ensure a live demo match exists and is running for the public dashboard.
+    await ensureLiveDemoMatch(broadcastBall);
 
     server.listen(PORT, () => {
       console.log(`Krikbuzz backend running on port ${PORT}`);

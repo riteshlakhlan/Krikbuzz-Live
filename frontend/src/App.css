@@ -9,7 +9,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: white;
+  background: rgb(255, 255, 255);
   border-bottom: 1px solid #e8edf3;
 }
 
@@ -591,11 +591,11 @@ footer {
   }
 }
 .prediction-section {
-  background: white;
+  background: hsla(205, 39%, 37%, 0.797);
   padding: 25px;
   margin: 25px 0;
   border-radius: 14px;
-  box-shadow: 0 3px 15px rgba(0, 0, 0, 0.05);
+  box-shadow: 0 3px 15px rgba(7, 2, 2, 0.05);
 }
 
 .prediction-heading {
@@ -655,7 +655,7 @@ footer {
 .prediction-message {
   margin-top: 15px;
   font-size: 14px;
-  color: #166534;
+  color: #a4a7a5;
 }
 
 @media (max-width: 650px) {
@@ -745,7 +745,7 @@ footer {
 }
 
 .chat-section {
-  background: white;
+  background: rgb(100, 127, 183);
   padding: 25px;
   margin: 25px 0;
   border-radius: 14px;
@@ -1348,12 +1348,12 @@ footer {
   }
 }
 .scorecard-section {
-  background: var(--card-bg, #ffffff);
-  border: 1px solid #e5e7eb;
+  background: var(--card-bg, hsla(205, 39%, 37%, 0.797));
+  border: 1px solid #2e3d5c;
   border-radius: 14px;
   padding: 22px;
   margin: 24px 0;
-  color: var(--text-color, #172033);
+  color: var(--text-color, #dbb989);
 }
 
 .scorecard-section h2 {
@@ -1373,7 +1373,7 @@ footer {
 
 .scorecard-tabs button {
   padding: 9px 14px;
-  border: 1px solid #d1d5db;
+  border: 1px solid #6b7b92;
   border-radius: 8px;
   background: transparent;
   cursor: pointer;
@@ -1382,13 +1382,13 @@ footer {
 
 .scorecard-tabs button.active {
   background: #172554;
-  color: white;
+  color: rgb(255, 255, 255);
   border-color: #172554;
 }
 
 .scorecard-summary {
   background: #f1f5f9;
-  color: #172033;
+  color: #463c77;
   padding: 16px;
   border-radius: 10px;
   margin-top: 12px;

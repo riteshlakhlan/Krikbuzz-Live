@@ -1,99 +1,87 @@
-import { API_BASE_URL } from "./config";
 import { useEffect, useState } from "react";
+import { API_BASE_URL } from "./config";
+import { Trophy, TrendingUp, ExternalLink } from "lucide-react";
 
 const API_URL = API_BASE_URL;
 
-function Leaderboard({ matchId = "demo" }) {
+export default function Leaderboard({ matchId = "demo" }) {
   const [players, setPlayers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  async function loadLeaderboard() {
-    try {
-      setError("");
-
-      const response = await fetch(
-        `${API_URL}/matches/${matchId}/leaderboard`
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Could not load leaderboard.");
-      }
-
-      setPlayers(data.leaderboard || []);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  }
-
   useEffect(() => {
-    loadLeaderboard();
+    let active = true;
 
-    const interval = setInterval(loadLeaderboard, 10000);
+    async function load() {
+      try {
+        const response = await fetch(`${API_URL}/matches/${matchId}/leaderboard`);
+        if (!response.ok) throw new Error("Failed to load leaderboard");
+        const data = await response.json();
+        if (!active) return;
+        setPlayers(data.leaderboard || data.players || []);
+        setError("");
+      } catch (err) {
+        if (active) setError(err.message);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
 
-    return () => clearInterval(interval);
+    load();
+    const interval = setInterval(load, 15000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
   }, [matchId]);
 
   return (
-    <section className="leaderboard-section">
-      <div className="leaderboard-heading">
-        <div>
-          <h2>🏆 Prediction Leaderboard</h2>
-          <p>See who is leading the prediction game.</p>
-        </div>
-        <span className="leaderboard-live">LIVE</span>
-      </div>
+    <section className="card leaderboard-card">
+      <header className="card-header compact">
+        <h2>
+          <Trophy size={20} /> Leaderboard
+        </h2>
+        <span className="live-pill">
+          <span className="live-dot" /> LIVE
+        </span>
+      </header>
 
-      {loading ? (
-        <p className="leaderboard-status">Loading leaderboard...</p>
-      ) : error ? (
-        <p className="leaderboard-error">{error}</p>
-      ) : players.length === 0 ? (
-        <p className="leaderboard-status">
-          No predictions yet. Be the first to participate!
-        </p>
-      ) : (
-        <div className="leaderboard-table-wrapper">
-          <table className="leaderboard-table">
-            <thead>
-              <tr>
-                <th>Rank</th>
-                <th>Player</th>
-                <th>Points</th>
-                <th>Predictions</th>
-                <th>Correct</th>
-              </tr>
-            </thead>
+      {loading && <p className="card-status">Loading leaderboard…</p>}
 
-            <tbody>
-              {players.map((player, index) => (
-                <tr key={player.userId || player.id || index}>
-                  <td>
-                    {player.rank === 1 ? "🥇" :
-                     player.rank === 2 ? "🥈" :
-                     player.rank === 3 ? "🥉" :
-                     `#${player.rank}`}
-                  </td>
-                  <td className="leaderboard-player">
-                    {player.name}
-                  </td>
-                  <td className="leaderboard-points">
-                    {player.points}
-                  </td>
-                  <td>{player.predictions}</td>
-                  <td>{player.correctPredictions}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {error && <p className="card-error">{error}</p>}
+
+      {!loading && !error && players.length === 0 && (
+        <div className="card-empty">
+          <TrendingUp size={26} />
+          <p>No predictions scored yet. Be the first to predict!</p>
         </div>
+      )}
+
+      {players.length > 0 && (
+        <>
+          <ul className="leaderboard-list">
+            {players.slice(0, 5).map((player, index) => {
+              const rank = index + 1;
+              return (
+                <li key={player.id || player.userId || rank} className={`lb-row lb-rank-${rank}`}>
+                  <span className="lb-rank">{rank}</span>
+                  <span className="lb-avatar">
+                    {(player.name || player.username || "?").charAt(0).toUpperCase()}
+                  </span>
+                  <span className="lb-info">
+                    <strong>{player.name || player.username || "Fan"}</strong>
+                    <span>{player.email ? "Fan" : "Predictor"}</span>
+                  </span>
+                  <span className="lb-points">{player.points ?? player.score ?? 0}</span>
+                </li>
+              );
+            })}
+          </ul>
+          <button className="card-link" type="button">
+            View all <ExternalLink size={14} />
+          </button>
+        </>
       )}
     </section>
   );
 }
-
-export default Leaderboard;

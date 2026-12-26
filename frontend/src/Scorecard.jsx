@@ -1,44 +1,82 @@
 import { API_BASE_URL } from "./config";
 import { useEffect, useState } from "react";
+import { Sparkles } from "lucide-react";
 
 const API_URL = API_BASE_URL;
 
+const cacheKey = (id) => `scorecard-cache-${id}`;
+
+function loadCached(id) {
+  try {
+    const raw = localStorage.getItem(cacheKey(id));
+    return raw ? JSON.parse(raw) : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function saveCache(id, data) {
+  try {
+    localStorage.setItem(cacheKey(id), JSON.stringify(data));
+  } catch (e) {
+    // ignore quota/storage errors
+  }
+}
+
 function Scorecard({ matchId = "demo" }) {
   const [innings, setInnings] = useState([]);
+  const [summaries, setSummaries] = useState([]);
   const [selectedInnings, setSelectedInnings] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [offline, setOffline] = useState(false);
 
   async function fetchScorecard() {
-  try {
-    const response = await fetch(
-      `${API_URL}/matches/${matchId}/score`
-    );
+    try {
+      const response = await fetch(
+        `${API_URL}/matches/${matchId}/score`
+      );
 
-    const data = await response.json();
+      const data = await response.json();
 
-    if (!response.ok) {
-      throw new Error(data.error || "Unable to load scorecard");
-    }
-
-    setInnings(data.innings || []);
-
-    // Set default innings only when no selection exists.
-    setSelectedInnings((previous) => {
-      if (previous !== null) {
-        return previous;
+      if (!response.ok) {
+        throw new Error(data.error || "Unable to load scorecard");
       }
 
-      return data.match.currentInnings;
-    });
+      setInnings(data.innings || []);
+      setSummaries(data.summaries || []);
+      saveCache(matchId, data);
+      setOffline(false);
 
-    setError("");
-  } catch (err) {
-    setError(err.message);
-  } finally {
-    setLoading(false);
+      // Set default innings only when no selection exists.
+      setSelectedInnings((previous) => {
+        if (previous !== null) {
+          return previous;
+        }
+
+        return data.match.currentInnings;
+      });
+
+      setError("");
+    } catch (err) {
+      // Offline or network error: fall back to the last cached scorecard.
+      const cached = loadCached(matchId);
+      if (cached) {
+        setInnings(cached.innings || []);
+        setSummaries(cached.summaries || []);
+        setSelectedInnings((previous) => {
+          if (previous !== null) return previous;
+          return cached.match?.currentInnings ?? cached.innings?.[0]?.innings ?? null;
+        });
+        setOffline(true);
+        setError("");
+      } else {
+        setError(err.message);
+      }
+    } finally {
+      setLoading(false);
+    }
   }
-}
 
   useEffect(() => {
     fetchScorecard();
@@ -60,6 +98,12 @@ function Scorecard({ matchId = "demo" }) {
 
   return (
     <section className="scorecard-section">
+      {offline && (
+        <p className="scorecard-offline">
+          You're offline — showing the last saved scorecard. Reconnect to update.
+        </p>
+      )}
+
       <h2>Match Scorecard</h2>
 
       <div className="scorecard-tabs">
@@ -164,6 +208,27 @@ function Scorecard({ matchId = "demo" }) {
               {wicket.wicket}. {wicket.batter} -
               {wicket.score} ({wicket.over})
             </p>
+          ))}
+        </div>
+      )}
+
+      {summaries.length > 0 && (
+        <div className="innings-summaries">
+          <h3>
+            <Sparkles size={18} /> AI Innings Summaries
+          </h3>
+
+          {summaries.map((summary) => (
+            <div className="innings-summary" key={summary.innings}>
+              <h4>Innings {summary.innings}</h4>
+              {summary.summary && <p className="innings-summary-text">{summary.summary}</p>}
+              <ul>
+                {Array.isArray(summary.highlights) &&
+                  summary.highlights.map((highlight, index) => (
+                    <li key={index}>{highlight}</li>
+                  ))}
+              </ul>
+            </div>
           ))}
         </div>
       )}

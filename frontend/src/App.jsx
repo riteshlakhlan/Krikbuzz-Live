@@ -1,39 +1,54 @@
-
+import { useEffect, useState } from "react";
 import { API_BASE_URL, WS_BASE_URL } from "./config";
 import AuthModal from "./AuthModal";
 import Predictions from "./Predictions";
 import Leaderboard from "./Leaderboard";
 import Chat from "./Chat";
-import AskMatch from "./AskMatch";
 import AdminDashboard from "./AdminDashboard";
 import Scorecard from "./Scorecard";
-import CricketSimulation from "./CricketSimulation";
-import { useEffect, useState } from "react";
+import AskCard from "./AskCard";
+import LiveHero from "./LiveHero";
+import BallByBall from "./BallByBall";
+import MatchDetails from "./MatchDetails";
+import usePushNotifications from "./usePushNotifications";
 import {
-  Activity,
-  BrainCircuit,
+  Home,
+  LayoutDashboard,
   Trophy,
   MessageCircle,
-  Home,
+  Sparkles,
+  ShieldCheck,
   Menu,
-  Bell,
-  ChevronRight,
+  X,
+  LogOut,
+  ChevronDown,
   Radio,
-  Target,
-  RefreshCw,
+  Bell,
 } from "lucide-react";
 import "./App.css";
+import "./dashboard.css";
 
 const API_URL = API_BASE_URL;
 
+const MAIN_TABS = [
+  { id: "commentary", label: "Ball-by-Ball", icon: Radio },
+  { id: "scorecard", label: "Scorecard", icon: LayoutDashboard },
+  { id: "predictions", label: "Predictions", icon: Trophy },
+  { id: "leaderboard", label: "Leaderboard", icon: Trophy },
+  { id: "chat", label: "Chat", icon: MessageCircle },
+  { id: "ask", label: "Ask the Match", icon: Sparkles },
+];
+
 function App() {
+  const { notifyIfWicket, toast, dismissToast, permission, subscribe } = usePushNotifications();
+
   const [match, setMatch] = useState(null);
   const [innings, setInnings] = useState([]);
-  const [selectedInnings, setSelectedInnings] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [commentaries, setCommentaries] = useState([]);
+  const [activeTab, setActiveTab] = useState("commentary");
   const [authOpen, setAuthOpen] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
 
   const [token, setToken] = useState(
     () => localStorage.getItem("krikbuzz_token") || ""
@@ -46,6 +61,8 @@ function App() {
       return null;
     }
   });
+
+  const isAdmin = Boolean(user && token && user.role === "admin");
 
   function handleAuthSuccess(data) {
     localStorage.setItem("krikbuzz_token", data.token);
@@ -61,29 +78,17 @@ function App() {
     setUser(null);
   }
 
-  async function loadMatchData() {
+  async function loadLiveMatch() {
     try {
-      const response = await fetch(`${API_URL}/matches/demo/score`);
+      const response = await fetch(`${API_URL}/matches/live`);
 
       if (!response.ok) {
-        throw new Error("Could not load match score");
+        throw new Error("Could not load live match");
       }
 
       const data = await response.json();
-
       setMatch(data.match);
-      setInnings(data.innings);
-
-      setSelectedInnings((current) => {
-        const liveInnings = data.match.currentInnings;
-
-        if (current === null || liveInnings > current) {
-          return liveInnings;
-        }
-
-        return current;
-      });
-
+      setInnings(data.innings || []);
       setError("");
     } catch (err) {
       setError(err.message);
@@ -91,6 +96,13 @@ function App() {
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    loadLiveMatch();
+
+    const interval = setInterval(loadLiveMatch, 15000);
+    return () => clearInterval(interval);
+  }, []);
 
   useEffect(() => {
     let socket;
@@ -101,75 +113,31 @@ function App() {
     async function connectLiveUpdates() {
       try {
         const latestResponse = await fetch(
-          `${API_URL}/matches/demo/balls/latest`
+          `${API_URL}/matches/live`
         );
-
-        if (!latestResponse.ok) {
-          throw new Error("Could not get latest ball sequence");
-        }
-
-        const latestData = await latestResponse.json();
-        lastSeq = latestData.ball?.seq || 0;
-
-        await loadMatchData();
-
-        const commentaryResponse = await fetch(
-          `${API_URL}/matches/demo/commentary`
-        );
-
-        if (commentaryResponse.ok) {
-          const commentaryData = await commentaryResponse.json();
-
-          setCommentaries(
-            commentaryData.commentaries.map((item) => ({
-              seq: item.seq,
-              commentary: item.commentary,
-              innings: item.innings,
-              over: item.over,
-              ballInOver: item.ballInOver,
-            }))
-          );
-        }
 
         if (stopped) return;
 
+        if (latestResponse.ok) {
+          const latestData = await latestResponse.json();
+          lastSeq = latestData.latestBalls?.[0]?.seq || 0;
+        }
+
         socket = new WebSocket(
-          `${WS_BASE_URL}?matchId=demo&since=${lastSeq}`
+          `${WS_BASE_URL}?matchId=${match?.id || "demo"}&since=${lastSeq}`
         );
 
         socket.onopen = () => {
           console.log("Krikbuzz WebSocket connected");
         };
 
-        socket.onmessage = async (event) => {
+        socket.onmessage = (event) => {
           const data = JSON.parse(event.data);
 
-          if (data.type === "ball") {
-            if (data.seq <= lastSeq) return;
-
+          if (data.type === "ball" && data.seq > lastSeq) {
             lastSeq = data.seq;
-            console.log("New ball received:", data.seq);
-
-            await loadMatchData();
-          }
-
-          if (data.type === "commentary" && data.ball) {
-            setCommentaries((previous) => {
-              const updated = [
-                ...previous.filter((item) => item.seq !== data.ball.seq),
-                {
-                  seq: data.ball.seq,
-                  commentary: data.ball.commentary,
-                  innings: data.ball.innings,
-                  over: data.ball.over,
-                  ballInOver: data.ball.ballInOver,
-                },
-              ];
-
-              return updated
-                .sort((a, b) => b.seq - a.seq)
-                .slice(0, 10);
-            });
+            if (data.isWicket) notifyIfWicket(data);
+            loadLiveMatch();
           }
         };
 
@@ -199,60 +167,233 @@ function App() {
       stopped = true;
       clearTimeout(reconnectTimer);
 
-      if (socket) {
-        socket.close();
-      }
+      if (socket) socket.close();
     };
-  }, []);
+  }, [match?.id]);
 
-  const currentScore = innings.find(
-    (item) => item.innings === selectedInnings
-  );
+  function navigate(tab) {
+    setActiveTab(tab);
+    setMobileOpen(false);
 
-  const indiaScore = innings.find(
-    (item) => item.battingTeam === match?.teamA
-  );
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }
 
-  const australiaScore = innings.find(
-    (item) => item.battingTeam === match?.teamB
-  );
+  const renderTab = () => {
+    switch (activeTab) {
+      case "scorecard":
+        return <Scorecard matchId={match?.id || "demo"} />;
+      case "predictions":
+        return (
+          <Predictions
+            token={token}
+            matchId={match?.id || "demo"}
+            currentInnings={match?.currentInnings || 1}
+            matchStatus={match?.status}
+          />
+        );
+      case "leaderboard":
+        return <Leaderboard matchId={match?.id || "demo"} />;
+      case "chat":
+        return <Chat token={token} user={user} matchId={match?.id || "demo"} />;
+      case "ask":
+        return <AskCard matchId={match?.id || "demo"} />;
+      case "commentary":
+      default:
+        return null;
+    }
+  };
+
+  const navItems = [
+    { id: "home", label: "Home", icon: Home },
+{ id: "scorecard", label: "Scorecard", icon: LayoutDashboard },
+    { id: "predictions", label: "Predictions", icon: Trophy },
+{ id: "leaderboard", label: "Leaderboard", icon: Trophy },
+    { id: "chat", label: "Chat", icon: MessageCircle },
+    { id: "ask", label: "Ask the Match", icon: Sparkles },
+  ];
+
+  if (isAdmin) {
+    navItems.push({ id: "admin", label: "Admin Dashboard", icon: ShieldCheck });
+  }
 
   return (
     <div className="app">
-      <header className="navbar">
-        <div className="brand">
-          <Activity size={27} />
-          <span>KRIKBUZZ <b>LIVE</b></span>
-        </div>
+      <header className="topbar">
+        <div className="topbar-inner">
+          <button
+            className="icon-btn mobile-menu-btn"
+            onClick={() => setMobileOpen((open) => !open)}
+            aria-label="Toggle navigation"
+          >
+            {mobileOpen ? <X size={22} /> : <Menu size={22} />}
+          </button>
 
-        <nav>
-          <a className="active" href="#home"><Home size={17} /> Home</a>
-          <a href="#matches">Matches</a>
-          <a href="#predictions">Predictions</a>
-          <a href="#leaderboard">Leaderboard</a>
-          <a href="#chat">Fan Chat</a>
-        </nav>
+          <a className="brand" href="#home" onClick={() => navigate("home")}>
+            <span className="brand-mark">
+              <Radio size={22} />
+            </span>
+            <span className="brand-text">
+              <strong>KRIKBUZZ <em>LIVE</em></strong>
+              <small>CRICKET, IN REAL TIME</small>
+            </span>
+          </a>
 
-        <div className="nav-actions">
-          <Bell size={20} />
-          {user && token ? (
-            <div className="user-menu">
-              <span>Hi, {user.name}</span>
-              <button className="login-btn" onClick={handleLogout}>
-                Logout
+          <nav className={`main-nav ${mobileOpen ? "open" : ""}`} aria-label="Primary">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive =
+                activeTab === item.id ||
+                (item.id === "home" && activeTab === "commentary");
+              return (
+                <button
+                  key={item.id}
+                  className={`nav-item ${isActive ? "active" : ""}`}
+                  onClick={() => navigate(item.id)}
+                >
+                  <Icon size={16} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="topbar-actions">
+            {("Notification" in window) || "Notification" in window ? (
+              <button
+                className={`notify-btn ${permission === "granted" ? "granted" : ""}`}
+                onClick={subscribe}
+                title={
+                  permission === "granted"
+                    ? "Wicket notifications enabled"
+                    : "Enable wicket push notifications"
+                }
+              >
+                <Bell size={17} />
               </button>
-            </div>
-          ) : (
-            <button
-              className="login-btn"
-              onClick={() => setAuthOpen(true)}
-            >
-              Login
-            </button>
-          )}
-          <Menu className="mobile-menu" />
+            ) : null}
+            {user && token ? (
+              <div className="profile-menu">
+                <button
+                  className="profile-btn"
+                  onClick={() => setMobileOpen((open) => !open)}
+                  aria-label="Account menu"
+                >
+                  <span className="avatar">
+                    {(user.name || "U").charAt(0).toUpperCase()}
+                  </span>
+                  <span className="profile-name">{user.name}</span>
+                  <ChevronDown size={15} />
+                </button>
+                {mobileOpen && (
+                  <div className="profile-dropdown">
+                    <div className="profile-dropdown-head">
+                      <strong>{user.name}</strong>
+                      <span>{user.role || "fan"}</span>
+                    </div>
+                    <button onClick={handleLogout}>
+                      <LogOut size={16} /> Logout
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <button className="login-btn" onClick={() => setAuthOpen(true)}>
+                Login
+              </button>
+            )}
+          </div>
         </div>
       </header>
+
+      <main className="dashboard">
+        <LiveHero
+          match={match}
+          innings={innings}
+          loading={loading}
+          error={error}
+          onRetry={loadLiveMatch}
+        />
+
+        <nav className="subtabs" aria-label="Match sections">
+          {MAIN_TABS.map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                className={`subtab ${activeTab === tab.id ? "active" : ""}`}
+                onClick={() => navigate(tab.id)}
+              >
+                <Icon size={17} />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="layout">
+          {activeTab === "admin" ? (
+            <div style={{ gridColumn: "1 / -1" }}>
+              <AdminDashboard token={token} />
+            </div>
+          ) : (
+            <>
+              <div className="layout-main">
+                {activeTab === "commentary" || activeTab === "home" ? (
+                  <BallByBall matchId={match?.id || "demo"} />
+                ) : (
+                  renderTab()
+                )}
+              </div>
+
+              <aside className="layout-side">
+                <MatchDetails match={match} innings={innings} />
+                {activeTab !== "ask" && <AskCard matchId={match?.id || "demo"} />}
+                {activeTab !== "leaderboard" && (
+                  <Leaderboard matchId={match?.id || "demo"} />
+                )}
+              </aside>
+            </>
+          )}
+        </div>
+      </main>
+
+      <footer className="footer">
+        <div className="footer-brand">
+          <span className="brand-mark small">
+            <Radio size={18} />
+          </span>
+          <div>
+            <strong>Krikbuzz Live</strong>
+            <p>Open-source Cricket Match Centre</p>
+          </div>
+        </div>
+        <div className="footer-status">
+          <span className="status-live">
+            <span className="live-dot" /> Live Updates
+          </span>
+          <span className="status-demo">Demo Data Only</span>
+        </div>
+        <div className="footer-meta">
+          <span>© 2026 Krikbuzz Live</span>
+          <a href="#home" aria-label="Home">
+            <Home size={15} />
+          </a>
+        </div>
+      </footer>
+
+      {toast && (
+        <div className="notif-toast" role="alert">
+          <span className="toast-title">
+            <Bell size={16} /> {toast.title}
+          </span>
+          <p className="toast-body">{toast.body}</p>
+          <button onClick={dismissToast} aria-label="Dismiss">
+            <X size={15} />
+          </button>
+        </div>
+      )}
 
       {authOpen && (
         <AuthModal
@@ -260,262 +401,6 @@ function App() {
           onSuccess={handleAuthSuccess}
         />
       )}
-
-      <main className="main-content">
-        <section className="welcome" id="home">
-          <div>
-            <p className="eyebrow">YOUR CRICKET UNIVERSE</p>
-            <h1>
-              Every ball. Every moment.
-              <br />
-              <span>Live cricket intelligence.</span>
-            </h1>
-            <p className="subtitle">
-              Follow live matches, predict outcomes and experience
-              cricket powered by AI.
-            </p>
-          </div>
-
-          <div className="welcome-icon">
-            <BrainCircuit size={90} />
-          </div>
-        </section>
-
-        <section className="section-heading" id="matches">
-          <div>
-            <span className="live-dot"></span>
-            <h2>Live Match Centre</h2>
-          </div>
-          <span className="live-label">LIVE NOW</span>
-        </section>
-
-        {loading && <p className="status-message">Loading live match...</p>}
-
-        {error && (
-          <div className="error-message">
-            {error}
-            <button onClick={loadMatchData}>
-              <RefreshCw size={16} /> Retry
-            </button>
-          </div>
-        )}
-
-        {match && (
-          <section className="match-card">
-            <div className="match-top">
-              <span>INTERNATIONAL · DEMO MATCH</span>
-              <span className="live-badge">
-                <span></span> {match.status.toUpperCase()}
-              </span>
-            </div>
-
-            {match.status === "completed" && match.winner && (
-              <div className="match-result">
-                🏆 {match.result}
-              </div>
-            )}
-
-            <div className="teams">
-
-              {/* INDIA */}
-              <div className="team-score">
-                <h3>
-                  <img src="https://flagcdn.com/w40/in.png" alt="India" className="team-flag" />
-                  IND
-                </h3>
-                <p>India</p>
-                <div className="team-total">
-                  {indiaScore
-                    ? `${indiaScore.runs}/${indiaScore.wickets}`
-                    : "Yet to bat"}
-                </div>
-                {indiaScore && (
-                  <p>{indiaScore.overs} Overs</p>
-                )}
-              </div>
-
-              {/* VS IN THE MIDDLE */}
-              <div className="versus">VS</div>
-
-              {/* AUSTRALIA */}
-              <div className="team-score">
-                <h3>
-                  <img src="https://flagcdn.com/w40/au.png" alt="Australia" className="team-flag" />
-                    AUS
-                </h3>
-                <p>Australia</p>
-                <div className="team-total">
-                  {australiaScore
-                    ? `${australiaScore.runs}/${australiaScore.wickets}`
-                    : "Yet to bat"}
-                </div>
-                {australiaScore && (
-                  <p>{australiaScore.overs} Overs</p>
-                )}
-              </div>
-
-            </div>
-
-            {currentScore && (
-              <div className="live-score">
-                <div className="score-heading">
-                  <h3>{currentScore.battingTeam}</h3>
-                  <span>Innings {currentScore.innings}</span>
-                </div>
-
-                <div className="score-number">
-                  {currentScore.runs}/{currentScore.wickets}
-                </div>
-
-                <div className="score-stats">
-                  <div>
-                    <span>Overs</span>
-                    <strong>{currentScore.overs}</strong>
-                  </div>
-                  <div>
-                    <span>Run Rate</span>
-                    <strong>{Number(currentScore.runRate).toFixed(2)}</strong>
-                  </div>
-                  <div>
-                    <span>Legal Balls</span>
-                    <strong>{currentScore.legalBalls}</strong>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div className="innings-selector">
-              <label htmlFor="innings">Select innings:</label>
-              <select
-                id="innings"
-                value={selectedInnings ?? ""}
-                onChange={(event) =>
-                  setSelectedInnings(Number(event.target.value))
-                }
-              >
-                {innings.map((item) => (
-                  <option key={item.innings} value={item.innings}>
-                    Innings {item.innings} - {item.battingTeam}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Live ball movement simulation */}
-            <CricketSimulation matchId="demo" />
-
-            <div className="match-footer">
-              <span>Demo Cricket Stadium</span>
-              <span className="refresh-label">
-                <RefreshCw size={14} /> Refreshes every 3 seconds
-              </span>
-            </div>
-          </section>
-        )}
-
-        <section className="feature-grid">
-          <div className="feature-card" id="predictions">
-            <Target size={25} />
-            <h3>Match Predictions</h3>
-            <p>Predict next-over runs and earn points.</p>
-            <a href="#predictions">
-              Explore predictions <ChevronRight size={15} />
-            </a>
-          </div>
-
-          <div className="feature-card" id="leaderboard">
-            <Trophy size={25} />
-            <h3>Leaderboard</h3>
-            <p>Compete with fans and track your ranking.</p>
-            <a href="#leaderboard">
-              View leaderboard <ChevronRight size={15} />
-            </a>
-          </div>
-
-          <div className="feature-card" id="chat">
-            <MessageCircle size={25} />
-            <h3>Fan Community</h3>
-            <p>Discuss every moment with cricket fans.</p>
-            <a href="#chat">
-              Join conversation <ChevronRight size={15} />
-            </a>
-          </div>
-        </section>
-
-        <section className="commentary-section">
-          <Scorecard matchId="demo" />
-
-          <Predictions
-            token={token}
-            matchId="demo"
-            currentInnings={match?.currentInnings || 1}
-            matchStatus={match?.status}
-          />
-
-          <Leaderboard matchId="demo" />
-
-          <Chat
-            token={token}
-            user={user}
-            matchId="demo"
-          />
-
-          <AskMatch matchId="demo" />
-
-          {user?.role === "admin" && token && (
-            <AdminDashboard token={token} />
-          )}
-
-          <div className="commentary-heading">
-            <div>
-              <p className="eyebrow">LIVE MATCH INSIGHTS</p>
-              <h2>Ball-by-Ball Commentary</h2>
-            </div>
-            <span className="ai-live">● LIVE COMMENTARY</span>
-          </div>
-
-          {commentaries.length === 0 ? (
-            <p className="empty-commentary">
-              Waiting for ball-by-ball commentary...
-            </p>
-          ) : (
-            <div className="commentary-list">
-              {commentaries.map((item) => (
-                <div className="commentary-item" key={item.seq}>
-                  <div className="commentary-ball">
-                    {Number.isFinite(item.over) &&
-                    Number.isFinite(item.ballInOver)
-                      ? `${item.over}.${item.ballInOver}`
-                      : "—"}
-                  </div>
-
-                  <div className="commentary-content">
-                    <p>{item.commentary}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section className="ai-banner">
-          <div className="ai-icon">
-            <BrainCircuit size={30} />
-          </div>
-          <div>
-            <p className="eyebrow">AI-POWERED CRICKET</p>
-            <h2>Cricket meets intelligence.</h2>
-            <p>
-              Smart ball-by-ball commentary and AI-powered match insights.
-            </p>
-          </div>
-          <Radio size={30} className="ai-radio" />
-        </section>
-      </main>
-
-      <footer>
-        <p>© 2026 Krikbuzz Live · Built for cricket fans.</p>
-      </footer>
     </div>
   );
 }

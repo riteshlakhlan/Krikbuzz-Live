@@ -1,105 +1,81 @@
+
 import { scoreCompletedOver } from "./prediction.service.js";
 import { prisma } from "../config/prisma.js";
 import { generateBallCommentary } from "./commentary.service.js";
 
 const MATCH_ID = "demo";
+const BALL_INTERVAL = 3000;
+const MAX_LEGAL_BALLS = 120;
+
 const TEAM_PLAYERS = {
   India: {
     batters: [
-      "Rohit Sharma",
-      "Virat Kohli",
-      "Shubman Gill",
-      "KL Rahul",
-      "Suryakumar Yadav",
-      "Hardik Pandya",
-      "Ravindra Jadeja",
-      "Axar Patel",
-      "Jasprit Bumrah",
-      "Mohammed Siraj",
-      "Kuldeep Yadav",
+      "Rohit Sharma", "Virat Kohli", "Shubman Gill",
+      "KL Rahul", "Suryakumar Yadav", "Hardik Pandya",
+      "Ravindra Jadeja", "Axar Patel", "Jasprit Bumrah",
+      "Mohammed Siraj", "Kuldeep Yadav",
     ],
     bowlers: [
-      "Jasprit Bumrah",
-      "Mohammed Siraj",
-      "Kuldeep Yadav",
-      "Hardik Pandya",
-      "Ravindra Jadeja",
-      "Axar Patel",
+      "Jasprit Bumrah", "Mohammed Siraj", "Kuldeep Yadav",
+      "Hardik Pandya", "Ravindra Jadeja", "Axar Patel",
     ],
   },
-
   Australia: {
     batters: [
-      "Travis Head",
-      "David Warner",
-      "Steve Smith",
-      "Marnus Labuschagne",
-      "Mitchell Marsh",
-      "Glenn Maxwell",
-      "Alex Carey",
-      "Pat Cummins",
-      "Mitchell Starc",
-      "Josh Hazlewood",
-      "Adam Zampa",
+      "Travis Head", "David Warner", "Steve Smith",
+      "Marnus Labuschagne", "Mitchell Marsh", "Glenn Maxwell",
+      "Alex Carey", "Pat Cummins", "Mitchell Starc",
+      "Josh Hazlewood", "Adam Zampa",
     ],
     bowlers: [
-      "Pat Cummins",
-      "Mitchell Starc",
-      "Josh Hazlewood",
-      "Adam Zampa",
-      "Mitchell Marsh",
-      "Glenn Maxwell",
+      "Pat Cummins", "Mitchell Starc", "Josh Hazlewood",
+      "Adam Zampa", "Mitchell Marsh", "Glenn Maxwell",
       "Travis Head",
     ],
   },
 };
 
-function getPlayerForDelivery(team, type, innings, over) {
-  const players = TEAM_PLAYERS[team]?.[type];
-
-  if (!players || players.length === 0) {
-    return type === "batters" ? "Demo Batter" : "Demo Bowler";
-  }
-
-  const index =
-    type === "batters"
-      ? Math.floor(over / 3) % players.length
-      : Math.floor(over / 2 + innings) % players.length;
-
-  return players[index];
-}
-const BALL_INTERVAL = 3000;
-const MAX_LEGAL_BALLS = 120; // 20 overs
+// Each match has independent timers and innings states.
+const simulators = new Map();
 const inningsState = new Map();
 const bowlingState = new Map();
 
+function stateKey(matchId, innings) {
+  return `${matchId}:${innings}`;
+}
 
-function initializeInnings(innings, battingTeam) {
-  const players = TEAM_PLAYERS[battingTeam].batters;
+function getPlayers(team, type) {
+  const knownPlayers = TEAM_PLAYERS[team]?.[type];
 
-  inningsState.set(innings, {
+  if (knownPlayers?.length) return knownPlayers;
+
+  const label = type === "batters" ? "Batter" : "Bowler";
+
+  return Array.from(
+    { length: 11 },
+    (_, index) => `${team} ${label} ${index + 1}`
+  );
+}
+
+function initializeInnings(matchId, innings, battingTeam) {
+  const players = getPlayers(battingTeam, "batters");
+
+  inningsState.set(stateKey(matchId, innings), {
     strikerIndex: 0,
     nonStrikerIndex: 1,
     nextBatterIndex: 2,
-    currentBowlerIndex: 0,
     battingTeam,
     players,
   });
 }
 
-async function restoreInningsState(tx, innings, battingTeam) {
-  const players = TEAM_PLAYERS[battingTeam].batters;
+async function restoreInningsState(tx, matchId, innings, battingTeam) {
+  const players = getPlayers(battingTeam, "batters");
 
   const balls = await tx.ball.findMany({
-    where: {
-      matchId: MATCH_ID,
-      innings,
-    },
-    orderBy: {
-      seq: "asc",
-    },
+    where: { matchId, innings },
+    orderBy: { seq: "asc" },
     select: {
-      batter: true,
       runsBatter: true,
       isWicket: true,
       isLegal: true,
@@ -111,7 +87,6 @@ async function restoreInningsState(tx, innings, battingTeam) {
     strikerIndex: 0,
     nonStrikerIndex: 1,
     nextBatterIndex: 2,
-    currentBowlerIndex: 0,
     battingTeam,
     players,
   };
@@ -119,39 +94,27 @@ async function restoreInningsState(tx, innings, battingTeam) {
   for (const ball of balls) {
     if (ball.isWicket) {
       if (state.nextBatterIndex < players.length) {
-        state.strikerIndex = state.nextBatterIndex;
-        state.nextBatterIndex++;
+        state.strikerIndex = state.nextBatterIndex++;
       }
     } else if (ball.runsBatter % 2 === 1) {
-      [state.strikerIndex, state.nonStrikerIndex] = [
-        state.nonStrikerIndex,
-        state.strikerIndex,
-      ];
+      [state.strikerIndex, state.nonStrikerIndex] =
+        [state.nonStrikerIndex, state.strikerIndex];
     }
 
     if (ball.isLegal && ball.ballInOver === 6) {
-      [state.strikerIndex, state.nonStrikerIndex] = [
-        state.nonStrikerIndex,
-        state.strikerIndex,
-      ];
+      [state.strikerIndex, state.nonStrikerIndex] =
+        [state.nonStrikerIndex, state.strikerIndex];
     }
   }
 
-  inningsState.set(innings, state);
+  inningsState.set(stateKey(matchId, innings), state);
 }
-async function restoreBowlingState(tx, innings, bowlingPlayers) {
+
+async function restoreBowlingState(tx, matchId, innings) {
   const balls = await tx.ball.findMany({
-    where: {
-      matchId: MATCH_ID,
-      innings,
-    },
-    orderBy: {
-      seq: "asc",
-    },
-    select: {
-      over: true,
-      bowler: true,
-    },
+    where: { matchId, innings },
+    orderBy: { seq: "asc" },
+    select: { over: true, bowler: true },
   });
 
   const oversByBowler = {};
@@ -166,28 +129,25 @@ async function restoreBowlingState(tx, innings, bowlingPlayers) {
   }
 
   const legalBalls = await tx.ball.count({
-    where: {
-      matchId: MATCH_ID,
-      innings,
-      isLegal: true,
-    },
+    where: { matchId, innings, isLegal: true },
   });
 
   const currentOver = Math.floor(legalBalls / 6);
   const currentBowler = bowlerByOver.get(currentOver) || null;
-  const lastBowler = bowlerByOver.get(currentOver - 1) || null;
 
-  bowlingState.set(innings, {
+  bowlingState.set(stateKey(matchId, innings), {
     oversByBowler,
-    lastBowler,
+    lastBowler: bowlerByOver.get(currentOver - 1) || null,
     currentOver: currentBowler ? currentOver : -1,
     currentBowler,
   });
 }
 
-function selectBowler(innings, over, bowlingPlayers) {
-  if (!bowlingState.has(innings)) {
-    bowlingState.set(innings, {
+function selectBowler(matchId, innings, over, bowlingPlayers) {
+  const key = stateKey(matchId, innings);
+
+  if (!bowlingState.has(key)) {
+    bowlingState.set(key, {
       oversByBowler: {},
       lastBowler: null,
       currentOver: -1,
@@ -195,86 +155,62 @@ function selectBowler(innings, over, bowlingPlayers) {
     });
   }
 
-  const state = bowlingState.get(innings);
+  const state = bowlingState.get(key);
 
-  // Continue with the same bowler during the current over.
   if (state.currentOver === over) {
-    const currentBowlerOvers =
-      state.oversByBowler[state.currentBowler] || 0;
-
-    if (currentBowlerOvers > 4) {
-      throw new Error(
-        `Bowling limit exceeded: ${state.currentBowler}`
-      );
-    }
-
     return state.currentBowler;
   }
 
-  // Select a new bowler for the next over.
-  const availableBowlers = bowlingPlayers.filter(
+  const available = bowlingPlayers.filter(
     (player) =>
       player !== state.lastBowler &&
       (state.oversByBowler[player] || 0) < 4
   );
 
-  if (availableBowlers.length === 0) {
-    console.warn("No eligible bowler available. Using Demo Bowler.");
+  // Fallback for unusual bowling configurations.
+  const selectedPool = available.length
+    ? available
+    : bowlingPlayers.filter(
+        (player) => (state.oversByBowler[player] || 0) < 4
+      );
 
-    state.currentOver = over;
-    state.currentBowler = "Demo Bowler";
-    state.lastBowler = "Demo Bowler";
-
-    return "Demo Bowler";
+  if (!selectedPool.length) {
+    throw new Error("No eligible bowler available");
   }
 
-  const selectedBowler =
-    availableBowlers[over % availableBowlers.length];
+  const selected = selectedPool[over % selectedPool.length];
 
-  state.oversByBowler[selectedBowler] =
-    (state.oversByBowler[selectedBowler] || 0) + 1;
+  state.oversByBowler[selected] =
+    (state.oversByBowler[selected] || 0) + 1;
 
-  state.lastBowler = selectedBowler;
+  state.lastBowler = selected;
   state.currentOver = over;
-  state.currentBowler = selectedBowler;
+  state.currentBowler = selected;
 
-  return selectedBowler;
+  return selected;
 }
 
-
-function updateInningsState(ball) {
-  const state = inningsState.get(ball.innings);
+function updateInningsState(matchId, ball) {
+  const state = inningsState.get(
+    stateKey(matchId, ball.innings)
+  );
 
   if (!state) return;
 
-  // Handle wicket: replace the dismissed striker.
   if (ball.isWicket) {
     if (state.nextBatterIndex < state.players.length) {
-      state.strikerIndex = state.nextBatterIndex;
-      state.nextBatterIndex++;
+      state.strikerIndex = state.nextBatterIndex++;
     }
-  } else {
-    // Rotate strike when batters score an odd number of runs.
-    if (ball.runsBatter % 2 === 1) {
-      [state.strikerIndex, state.nonStrikerIndex] = [
-        state.nonStrikerIndex,
-        state.strikerIndex,
-      ];
-    }
+  } else if (ball.runsBatter % 2 === 1) {
+    [state.strikerIndex, state.nonStrikerIndex] =
+      [state.nonStrikerIndex, state.strikerIndex];
   }
 
-  // Change ends after the sixth legal delivery.
   if (ball.isLegal && ball.ballInOver === 6) {
-    [state.strikerIndex, state.nonStrikerIndex] = [
-      state.nonStrikerIndex,
-      state.strikerIndex,
-    ];
+    [state.strikerIndex, state.nonStrikerIndex] =
+      [state.nonStrikerIndex, state.strikerIndex];
   }
 }
-
-let simulatorRunning = false;
-let simulatorTimer = null;
-let simulatorBroadcast = null;
 
 function generateDelivery() {
   const value = Math.random();
@@ -328,356 +264,416 @@ function generateDelivery() {
   };
 }
 
+async function createBallAttempt(tx, matchId) {
+  const match = await tx.match.findUnique({ where: { id: matchId } });
+  if (!match || match.status === "completed") return null;
 
-async function createNextBall(broadcastBall) {
-  const newBall = await prisma.$transaction(async (tx) => {
-    const match = await tx.match.findUnique({
-      where: { id: MATCH_ID },
-    });
+  let innings = match.currentInnings;
+  if (innings !== 1 && innings !== 2) {
+    throw new Error("Invalid innings number: " + innings);
+  }
 
-    if (!match) {
-      throw new Error("Demo match was not found");
+  let legalBallCount = await tx.ball.count({ where: { matchId, innings, isLegal: true } });
+  let wicketCount = await tx.ball.count({ where: { matchId, innings, isWicket: true } });
+
+  // Move to the second innings when the first innings ends.
+  if (legalBallCount >= MAX_LEGAL_BALLS || wicketCount >= 10) {
+    if (innings === 1) {
+      innings = 2;
+      await tx.match.update({ where: { id: matchId }, data: { currentInnings: 2 } });
+      console.log(matchId + ": First innings completed.");
+    } else {
+      const first = await tx.ball.aggregate({ where: { matchId, innings: 1 }, _sum: { totalRuns: true } });
+      const second = await tx.ball.aggregate({ where: { matchId, innings: 2 }, _sum: { totalRuns: true } });
+      const wickets = await tx.ball.count({ where: { matchId, innings: 2, isWicket: true } });
+      const teamARuns = first._sum.totalRuns ?? 0;
+      const teamBRuns = second._sum.totalRuns ?? 0;
+
+      let winner = null;
+      let result;
+      if (teamBRuns > teamARuns) { winner = match.teamB; result = match.teamB + " won by " + (10 - wickets) + " wickets"; }
+      else if (teamARuns > teamBRuns) { winner = match.teamA; result = match.teamA + " won by " + (teamARuns - teamBRuns) + " runs"; }
+      else { result = "Match tied"; }
+
+if (match.isDemo) {
+        // Demo won/completed: mark the match complete with its result, then the
+        // caller starts the NEXT demo match and bowls its first ball.
+        await tx.match.update({
+          where: { id: matchId },
+          data: { status: "completed", winner, result },
+        });
+        console.log(matchId + ": DEMO COMPLETED - " + result + " (starting next match)");
+        return "DEMO_COMPLETE";
+      }
+
+      await tx.match.update({ where: { id: matchId }, data: { status: "completed", winner, result } });
+      console.log(matchId + ": MATCH COMPLETED - " + result);
+      return null;
+    }
+  }
+
+  legalBallCount = await tx.ball.count({ where: { matchId, innings, isLegal: true } });
+  wicketCount = await tx.ball.count({ where: { matchId, innings, isWicket: true } });
+
+  const battingTeam = innings === 1 ? match.teamA : match.teamB;
+  const bowlingTeam = innings === 1 ? match.teamB : match.teamA;
+
+  const key = stateKey(matchId, innings);
+  if (!inningsState.has(key)) await restoreInningsState(tx, matchId, innings, battingTeam);
+  if (!bowlingState.has(key)) await restoreBowlingState(tx, matchId, innings);
+
+  const state = inningsState.get(key);
+  const over = Math.floor(legalBallCount / 6);
+  const ballInOver = (legalBallCount % 6) + 1;
+
+  const delivery = generateDelivery();
+  const batter = state.players[state.strikerIndex];
+  const bowler = selectBowler(matchId, innings, over, getPlayers(bowlingTeam, "bowlers"));
+
+  const latestBall = await tx.ball.findFirst({ where: { matchId }, orderBy: { seq: "desc" }, select: { seq: true } });
+
+  return tx.ball.create({
+    data: {
+      matchId,
+      seq: (latestBall ? latestBall.seq : 0) + 1,
+      innings,
+      over,
+      ballInOver,
+      battingTeam,
+      batter,
+      bowler,
+      ...delivery,
+      commentary: null,
+    },
+  });
+}
+
+async function createNextBall(matchId) {
+  const before = await prisma.match.findUnique({
+    where: { id: matchId },
+    select: { currentInnings: true },
+  });
+
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const result = await prisma.$transaction((tx) => createBallAttempt(tx, matchId));
+
+    if (result === "DEMO_COMPLETE") {
+      // The demo was won: create the NEXT match and return its first ball so the
+      // ticker immediately continues with a fresh match.
+      return startNextDemoMatch(matchId);
     }
 
-    if (match.status === "completed") {
+    if (result === "RESET") {
+      void generateInningsSummaryIfReady(matchId, 2);
+      continue;
+    }
+    if (!result) return null;        // completed or error
+
+    updateInningsState(matchId, result);
+
+    if (before && before.currentInnings === 1 && result.innings === 2) {
+      void generateInningsSummaryIfReady(matchId, 1);
+    } else if (before && before.currentInnings === 2 && result.innings === 2) {
+      const after = await prisma.match.findUnique({
+        where: { id: matchId },
+        select: { currentInnings: true, status: true },
+      });
+      if (after && (after.currentInnings === 2 || after.status === "completed")) {
+        void generateInningsSummaryIfReady(matchId, 2);
+      }
+    }
+
+    return result;
+  }
+
+  return null;
+}
+
+// Create a fresh India vs Australia demo match and return its first ball so the
+// simulator keeps going match-after-match. Returns null if it fails.
+export async function startNextDemoMatch(previousMatchId) {
+  try {
+    const count = await prisma.match.count({ where: { isDemo: true } });
+    const nextId = `demo-next-${Date.now()}-${count}`;
+
+    await prisma.match.create({
+      data: {
+        id: nextId,
+        teamA: "India",
+        teamB: "Australia",
+        venue: "Demo Cricket Stadium",
+        format: "T20",
+        competition: "Demo Series",
+        status: "live",
+        currentInnings: 1,
+        isDemo: true,
+        matchDate: new Date(),
+        startTime: new Date(),
+      },
+    });
+
+    const firstBall = await prisma.$transaction((tx) => createBallAttempt(tx, nextId));
+
+    if (!firstBall || firstBall === "DEMO_COMPLETE" || firstBall === "RESET") {
       return null;
     }
 
-    const latestBall = await tx.ball.findFirst({
-      where: { matchId: MATCH_ID },
-      orderBy: { seq: "desc" },
+    updateInningsState(nextId, firstBall);
+
+    // Hand the ticker over to the new match so it keeps bowling.
+    const previous = simulators.get(previousMatchId);
+    if (previous) {
+      previous.running = false;
+      if (previous.timer) clearTimeout(previous.timer);
+    }
+    simulators.set(nextId, {
+      running: true,
+      timer: null,
+      broadcastBall: previous ? previous.broadcastBall : undefined,
     });
 
-    let innings = match.currentInnings;
-
-    if (innings !== 1 && innings !== 2) {
-      throw new Error(`Invalid innings number: ${innings}`);
-    }
-
-    const legalBallCount = await tx.ball.count({
-      where: {
-        matchId: MATCH_ID,
-        innings,
-        isLegal: true,
-      },
-    });
-
-    const wicketCount = await tx.ball.count({
-      where: {
-        matchId: MATCH_ID,
-        innings,
-        isWicket: true,
-      },
-    });
-
-    // Check whether the current innings has finished.
-    if (
-      legalBallCount >= MAX_LEGAL_BALLS ||
-      wicketCount >= 10
-    ) {
-      if (innings === 1) {
-        innings = 2;
-
-        await tx.match.update({
-          where: { id: MATCH_ID },
-          data: { currentInnings: 2 },
-        });
-
-        console.log("First innings completed. Starting second innings.");
-      } else {
-        // Second innings completed: calculate the final result.
-        const firstInnings = await tx.ball.aggregate({
-          where: {
-            matchId: MATCH_ID,
-            innings: 1,
-          },
-          _sum: { totalRuns: true },
-        });
-
-        const secondInnings = await tx.ball.aggregate({
-          where: {
-            matchId: MATCH_ID,
-            innings: 2,
-          },
-          _sum: { totalRuns: true },
-        });
-
-        const secondInningsWickets = await tx.ball.count({
-          where: {
-            matchId: MATCH_ID,
-            innings: 2,
-            isWicket: true,
-          },
-        });
-
-        const teamARuns = firstInnings._sum.totalRuns ?? 0;
-        const teamBRuns = secondInnings._sum.totalRuns ?? 0;
-
-        let winner = null;
-        let result;
-
-        if (teamBRuns > teamARuns) {
-          winner = match.teamB;
-          const wicketsRemaining = 10 - secondInningsWickets;
-          result = `${match.teamB} won by ${wicketsRemaining} wickets`;
-        } else if (teamARuns > teamBRuns) {
-          winner = match.teamA;
-          result = `${match.teamA} won by ${teamARuns - teamBRuns} runs`;
-        } else {
-          result = "Match tied";
-        }
-
-        await tx.match.update({
-          where: { id: MATCH_ID },
-          data: {
-            status: "completed",
-            currentInnings: 2,
-            winner,
-            result,
-          },
-        });
-
-        console.log(`MATCH COMPLETED: ${result}`);
-        return null;
-      }
-    }
-
-    const ballsInInnings = await tx.ball.count({
-      where: {
-        matchId: MATCH_ID,
-        innings,
-        isLegal: true,
-      },
-    });
-
-    const wicketsInInnings = await tx.ball.count({
-      where: {
-        matchId: MATCH_ID,
-        innings,
-        isWicket: true,
-      },
-    });
-
-    if (wicketsInInnings >= 10) {
-      throw new Error("Innings is already completed");
-    }
-
-    const over = Math.floor(ballsInInnings / 6);
-    const ballInOver = (ballsInInnings % 6) + 1;
-
-    const delivery = generateDelivery();
-
-    const battingTeam =
-      innings % 2 === 1 ? match.teamA : match.teamB;
-
-    if (!inningsState.has(innings)) {
-      await restoreInningsState(tx, innings, battingTeam);
-    }
-
-    const state = inningsState.get(innings);
-
-    const bowlingTeam =
-      battingTeam === "India" ? "Australia" : "India";
-
-    const bowlingPlayers = TEAM_PLAYERS[bowlingTeam].bowlers;
-
-    if (!bowlingState.has(innings)) {
-      await restoreBowlingState(tx, innings, bowlingPlayers);
-    }
-
-    const batter = state.players[state.strikerIndex];
-
-    const bowler = selectBowler(
-      innings,
-      over,
-      bowlingPlayers
-    );
-
-    // Save the ball before checking the chase target.
-    const ball = await tx.ball.create({
-      data: {
-        matchId: MATCH_ID,
-        seq: (latestBall?.seq ?? 0) + 1,
-        innings,
-        over,
-        ballInOver,
-        battingTeam,
-        batter,
-        bowler,
-        ...delivery,
-        commentary: null,
-      },
-    });
-
-    // Check whether Australia has reached India's target.
-    if (innings === 2) {
-      const firstInnings = await tx.ball.aggregate({
-        where: {
-          matchId: MATCH_ID,
-          innings: 1,
-        },
-        _sum: { totalRuns: true },
-      });
-
-      const secondInnings = await tx.ball.aggregate({
-        where: {
-          matchId: MATCH_ID,
-          innings: 2,
-        },
-        _sum: { totalRuns: true },
-      });
-
-      const teamARuns = firstInnings._sum.totalRuns ?? 0;
-      const teamBRuns = secondInnings._sum.totalRuns ?? 0;
-
-      if (teamBRuns > teamARuns) {
-        const wicketsLost = await tx.ball.count({
-          where: {
-            matchId: MATCH_ID,
-            innings: 2,
-            isWicket: true,
-          },
-        });
-
-        const wicketsRemaining = 10 - wicketsLost;
-
-        const result =
-          `${match.teamB} won by ${wicketsRemaining} wickets`;
-
-        
-
-        console.log(`MATCH COMPLETED: ${result}`);
-      }
-    }
-
-    return ball;
-  });
-
-  if (!newBall) {
+    console.log(`Started next demo match ${nextId} (first ball seq ${firstBall.seq}).`);
+    return firstBall;
+  } catch (e) {
+    console.error("startNextDemoMatch error:", e.message);
     return null;
   }
-
-  // Update batting state after the ball is saved.
-  updateInningsState(newBall);
-
-  // Broadcast the saved ball.
-  broadcastBall(newBall);
-
-  // Generate commentary asynchronously.
-  generateBallCommentary(newBall);
-
-  // Score predictions after the sixth legal delivery.
-  if (newBall.isLegal && newBall.ballInOver === 6) {
-    scoreCompletedOver(
-      newBall.matchId,
-      newBall.innings,
-      newBall.over
-    ).catch((error) => {
-      console.error("Prediction scoring error:", error);
-    });
-  }
-
-  console.log(
-    `Ball ${newBall.seq}: ${newBall.battingTeam} | ` +
-    `${newBall.innings} | Over: ${newBall.over}.${newBall.ballInOver} | `
-    `Batter: ${newBall.batter} | ` +
-    `Bowler: ${newBall.bowler} | ` +
-    `${newBall.totalRuns} run(s)` +
-    (newBall.isWicket ? " | WICKET!" : "")
-  );
-
-  return newBall;
 }
 
+// Generate and persist an innings summary once the innings has data to summarise.
+async function generateInningsSummaryIfReady(matchId, inningsNumber) {
+  try {
+    const balls = await prisma.ball.count({ where: { matchId, innings: inningsNumber } });
+    if (balls === 0) return;
+    const { generateInningsSummary } = await import("./inningsSummary.service.js");
+    await generateInningsSummary(matchId, inningsNumber);
+  } catch (e) {
+    console.error("Failed to generate innings summary:", e.message);
+  }
+}
+async function runNextBall(matchId) {
+  const simulator = simulators.get(matchId);
 
+  if (!simulator?.running) return;
 
-export async function startDemoSimulator(broadcastBall) {
+  try {
+    const match = await prisma.match.findUnique({
+      where: { id: matchId },
+      select: { status: true },
+    });
+
+    if (!match || match.status === "completed") {
+      stopMatchSimulator(matchId);
+      return;
+    }
+
+    const ball = await createNextBall(matchId);
+
+    if (!ball) {
+      stopMatchSimulator(matchId);
+      return;
+    }
+
+    simulator.broadcastBall(ball);
+
+    generateBallCommentary(ball);
+
+    if (ball.isLegal && ball.ballInOver === 6) {
+      scoreCompletedOver(
+        ball.matchId,
+        ball.innings,
+        ball.over
+      ).catch((error) => {
+        console.error("Prediction scoring error:", error);
+      });
+    }
+
+    console.log(
+      `${ball.matchId} | Ball ${ball.seq} | ${ball.battingTeam} | ` +
+      `Innings ${ball.innings} | Over ${ball.over}.${ball.ballInOver}`
+    );
+
+    // Reschedule against the match that actually produced the ball (this handles
+    // the demo "won -> next match" handoff, where the new id takes over).
+    const activeId = ball.matchId;
+    const active = simulators.get(activeId);
+    if (active && active.running) {
+      active.timer = setTimeout(() => runNextBall(activeId), BALL_INTERVAL);
+    }
+  } catch (error) {
+    console.error(`${matchId} simulator error:`, error);
+  }
+}
+
+// Start any scheduled or live match.
+export async function startMatchSimulator(matchId, broadcastBall) {
   if (typeof broadcastBall !== "function") {
     throw new Error("WebSocket broadcast function is required");
   }
 
-  if (simulatorRunning) {
-    console.log("Demo simulator is already running");
-    return;
+  if (simulators.get(matchId)?.running) {
+    return { running: true, message: "Simulator is already running" };
   }
 
-  const match = await prisma.match.upsert({
-  where: { id: MATCH_ID },
-  update: {},
-  create: {
-    id: MATCH_ID,
-    teamA: "India",
-    teamB: "Australia",
-    venue: "Demo Cricket Stadium",
-    status: "live",
-    currentInnings: 1,
-    isDemo: true,
-  },
-});
-
-if (match.status === "completed") {
-  console.log(
-    "Demo match is completed. Reset it before starting a new match."
-  );
-  return;
-}
-
-if (match.status === "scheduled") {
-  await prisma.match.update({
-    where: { id: MATCH_ID },
-    data: { status: "live" },
+  const match = await prisma.match.findUnique({
+    where: { id: matchId },
   });
-}
 
-  simulatorBroadcast = broadcastBall;
-  simulatorRunning = true;
+  if (!match) {
+    throw new Error("Match not found");
+  }
 
-  console.log("Demo match ready: India vs Australia (ID: demo)");
-  console.log("Demo simulator started");
+  if (match.status === "completed") {
+    throw new Error("Cannot start a completed match");
+  }
+
+  if (match.status === "scheduled") {
+    await prisma.match.update({
+      where: { id: matchId },
+      data: { status: "live" },
+    });
+  }
+
+  const simulator = {
+    running: true,
+    timer: null,
+    broadcastBall,
+  };
+
+  simulators.set(matchId, simulator);
 
   
-async function runNextBall() {
-  if (!simulatorRunning) return;
+  runNextBall(matchId);
 
-  try {
-    const ball = await createNextBall(simulatorBroadcast);
-
-    // Match completed: stop the simulator.
-    if (!ball) {
-      stopDemoSimulator();
-      return;
-    }
-  } catch (error) {
-    console.error("Demo simulator error:", error);
-  }
-
-  if (simulatorRunning) {
-    simulatorTimer = setTimeout(runNextBall, BALL_INTERVAL);
-  }
+  return { running: true };
 }
 
+export function stopMatchSimulator(matchId) {
+  const simulator = simulators.get(matchId);
 
-  runNextBall();
+  if (!simulator) {
+    return { running: false };
+  }
+
+  simulator.running = false;
+
+  if (simulator.timer) {
+    clearTimeout(simulator.timer);
+  }
+
+  simulators.delete(matchId);
+
+  console.log(`Simulator stopped for match ${matchId}`);
+
+  return { running: false };
+}
+
+export function getMatchSimulatorStatus(matchId) {
+  return {
+    running: simulators.get(matchId)?.running ?? false,
+  };
+}
+
+// Existing demo functions are retained for backward compatibility.
+export async function startDemoSimulator(broadcastBall) {
+  const match = await prisma.match.upsert({
+    where: { id: MATCH_ID },
+    update: {},
+    create: {
+      id: MATCH_ID,
+      teamA: "India",
+      teamB: "Australia",
+      venue: "Demo Cricket Stadium",
+      status: "live",
+      currentInnings: 1,
+      isDemo: true,
+    },
+  });
+
+  // Do not automatically restart a completed demo match.
+  if (match.status === "completed") {
+    console.log("Demo match is completed. Skipping simulator startup.");
+    return { started: false, reason: "Match already completed" };
+  }
+
+  return startMatchSimulator(MATCH_ID, broadcastBall);
 }
 
 export function stopDemoSimulator() {
-  if (!simulatorRunning) {
-    console.log("Demo simulator is already stopped");
-    return;
-  }
-
-  simulatorRunning = false;
-
-  if (simulatorTimer) {
-    clearTimeout(simulatorTimer);
-    simulatorTimer = null;
-  }
-
-  console.log("Demo simulator stopped");
+  return stopMatchSimulator(MATCH_ID);
 }
 
 export function getSimulatorStatus() {
-  return {
-    running: simulatorRunning,
-  };
+  return getMatchSimulatorStatus(MATCH_ID);
+}
+
+// Ensure a deterministic, live India vs Australia demo match exists and is
+// running so the public dashboard always has real-time data to display.
+export async function ensureLiveDemoMatch(broadcastBall) {
+  let match = await prisma.match.findUnique({
+    where: { id: MATCH_ID },
+    select: {
+      id: true,
+      teamA: true,
+      teamB: true,
+      status: true,
+      isDemo: true,
+    },
+  });
+
+  if (!match) {
+    match = await prisma.match.upsert({
+      where: { id: MATCH_ID },
+      update: {},
+create: {
+          id: MATCH_ID,
+          teamA: "India",
+          teamB: "Australia",
+          venue: "Demo Cricket Stadium",
+          format: "T20",
+          competition: "Demo Series",
+          status: "live",
+          currentInnings: 1,
+          isDemo: true,
+          matchDate: new Date(),
+          startTime: new Date(),
+        },
+    });
+  }
+
+  const ballCount = await prisma.ball.count({ where: { matchId: match.id } });
+
+  if (match.status === "completed" || (ballCount === 0 && match.currentInnings > 1)) {
+    await prisma.ball.deleteMany({ where: { matchId: match.id } });
+
+    await prisma.match.update({
+      where: { id: match.id },
+      data: {
+        status: "live",
+        currentInnings: 1,
+        winner: null,
+        result: null,
+      },
+    });
+
+    match.status = "live";
+    match.currentInnings = 1;
+    match.winner = null;
+    match.result = null;
+  }
+
+  if (match.status !== "live") {
+    await prisma.match.update({
+      where: { id: match.id },
+      data: { status: "live" },
+    });
+  }
+
+  const status = getMatchSimulatorStatus(match.id);
+
+  if (!status.running) {
+    await startMatchSimulator(match.id, broadcastBall);
+  }
+
+  return match;
 }

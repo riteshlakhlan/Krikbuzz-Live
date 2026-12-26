@@ -5,341 +5,756 @@ import {
   Play,
   Square,
   RefreshCw,
-  Activity,
+  Plus,
+  Pencil,
+  Eye,
+  CheckCircle2,
+  X,
+  Loader2,
+  Calendar,
+  MapPin,
   Trophy,
-  Target,
-  Gauge,
+  List,
+  AlertCircle,
+  CheckCircle,
+  Activity,
 } from "lucide-react";
 
 const API_URL = API_BASE_URL;
 
+const FORMATS = ["T20", "ODI", "Test"];
+const STATUSES = ["scheduled", "live"];
+
+const EMPTY_FORM = {
+  teamA: "",
+  teamB: "",
+  venue: "",
+  format: "T20",
+  competition: "",
+  matchDate: "",
+  startTime: "",
+  status: "scheduled",
+};
+
+const EMPTY_EDIT = {
+  id: "",
+  teamA: "",
+  teamB: "",
+  venue: "",
+  format: "T20",
+  competition: "",
+  matchDate: "",
+  startTime: "",
+};
+
+const toDateInput = (value) => {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toISOString().slice(0, 10);
+};
+
+const toTimeInput = (value) => {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${String(date.getUTCHours()).padStart(2, "0")}:${String(
+    date.getUTCMinutes()
+  ).padStart(2, "0")}`;
+};
+
+function formatDate(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function statusLabel(status) {
+  return status === "live"
+    ? "Live"
+    : status === "completed"
+      ? "Completed"
+      : "Scheduled";
+}
+
+function statusClass(status) {
+  if (status === "live") return "status-live";
+  if (status === "completed") return "status-completed";
+  return "status-scheduled";
+}
+
 function AdminDashboard({ token }) {
-  const [running, setRunning] = useState(false);
-  const [score, setScore] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState("");
+  const [matches, setMatches] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [latestBall, setLatestBall] = useState(null);
-const [recentBalls, setRecentBalls] = useState([]);
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [formMode, setFormMode] = useState("create");
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState("");
+
+  const [notice, setNotice] = useState("");
+  const [actionId, setActionId] = useState(null);
+
+  const [viewMatchId, setViewMatchId] = useState(null);
+  const [viewData, setViewData] = useState(null);
+  const [viewLoading, setViewLoading] = useState(false);
+  const [viewError, setViewError] = useState("");
 
   const headers = {
     Authorization: `Bearer ${token}`,
     "Content-Type": "application/json",
   };
 
-  const fetchStatus = useCallback(async () => {
+  const fetchMatches = useCallback(async () => {
     try {
-      const response = await fetch(
-        `${API_URL}/matches/demo/simulator/status`,
-        { headers }
-      );
+      const response = await fetch(`${API_URL}/matches`, { headers });
 
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Unable to fetch status");
+      if (response.status === 401 || response.status === 403) {
+        throw new Error(
+          response.status === 403
+            ? "Admin access required."
+            : "Session expired. Please log in again."
+        );
       }
 
-      setRunning(data.running);
-    } catch (err) {
-      setError(err.message);
-    }
-  }, [token]);
-
-  const fetchScore = useCallback(async () => {
-    try {
-      const response = await fetch(
-        `${API_URL}/matches/demo/score`
-      );
-
-      const data = await response.json();
-
       if (!response.ok) {
-        throw new Error(data.error || "Unable to fetch score");
+        throw new Error("Unable to fetch matches");
       }
 
-      const currentInnings = data.innings.find(
-        (item) => item.innings === data.match.currentInnings
-      );
-
-      setScore({
-        match: data.match,
-        currentInnings,
-      });
-    } catch (err) {
-      setError(err.message);
-    }
-  }, []);
-
-  const fetchLatestBall = useCallback(async () => {
-    try {
-        const response = await fetch(
-        `${API_URL}/matches/demo/balls/latest`
-        );
-
-        const data = await response.json();
-
-        if (!response.ok) {
-        throw new Error(data.error || "Unable to fetch latest ball");
-        }
-
-        setLatestBall(data.ball);
-    } catch (err) {
-        setError(err.message);
-    }
-    }, []);
-
-    const fetchRecentBalls = useCallback(async () => {
-     try {
-        const latestResponse = await fetch(
-        `${API_URL}/matches/demo/balls/latest`
-        );
-
-        const latestData = await latestResponse.json();
-
-        if (!latestResponse.ok) {
-        throw new Error("Unable to fetch latest ball");
-        }
-
-        const latestSeq = latestData.ball?.seq || 0;
-        const since = Math.max(0, latestSeq - 10);
-
-        const response = await fetch(
-        `${API_URL}/matches/demo/balls?since=${since}`
-        );
-
-        const data = await response.json();
-
-        if (!response.ok) {
-        throw new Error("Unable to fetch recent balls");
-        }
-
-        setRecentBalls(data.balls.slice(-10).reverse());
-    } catch (err) {
-        setError(err.message);
-    }
-    }, []);
-
-  const refreshDashboard = useCallback(() => {
-    fetchStatus();
-    fetchScore();
-    fetchLatestBall();
-    fetchRecentBalls();
-  }, [fetchStatus, fetchScore, fetchLatestBall, fetchRecentBalls]);
-
-  const controlSimulator = async (action) => {
-    try {
-      setLoading(true);
-      setMessage("");
+      const data = await response.json();
+      setMatches(data.matches || []);
       setError("");
-
-      const response = await fetch(
-        `${API_URL}/matches/demo/simulator/${action}`,
-        {
-          method: "POST",
-          headers,
-        }
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Simulator action failed");
-      }
-
-      setRunning(data.running);
-      setMessage(data.message);
-
-      await fetchScore();
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  };
+  }, [token]);
 
   useEffect(() => {
-    refreshDashboard();
-
-    const interval = setInterval(refreshDashboard, 3000);
-
+    fetchMatches();
+    const interval = setInterval(fetchMatches, 20000);
     return () => clearInterval(interval);
-  }, [refreshDashboard]);
+  }, [fetchMatches]);
 
-  const current = score?.currentInnings;
+  function openCreate() {
+    setFormMode("create");
+    setForm(EMPTY_FORM);
+    setFormError("");
+    setNotice("");
+    setFormOpen(true);
+  }
+
+  function openEdit(match) {
+    setFormMode("edit");
+    setForm({
+      id: match.id,
+      teamA: match.teamA || "",
+      teamB: match.teamB || "",
+      venue: match.venue || "",
+      format: match.format || "T20",
+      competition: match.competition || "",
+      matchDate: toDateInput(match.matchDate),
+      startTime: toTimeInput(match.startTime),
+    });
+    setFormError("");
+    setNotice("");
+    setFormOpen(true);
+  }
+
+  function closeForm() {
+    if (submitting) return;
+    setFormOpen(false);
+    setFormError("");
+  }
+
+  function updateField(field, value) {
+    setForm((previous) => ({ ...previous, [field]: value }));
+  }
+
+  function resetForm() {
+    setForm(EMPTY_FORM);
+    setFormError("");
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setFormError("");
+
+    if (!form.teamA.trim() || !form.teamB.trim()) {
+      setFormError("Both team names are required.");
+      return;
+    }
+
+    if (form.teamA.trim().toLowerCase() === form.teamB.trim().toLowerCase()) {
+      setFormError("Team A and Team B must be different.");
+      return;
+    }
+
+    if (!form.matchDate) {
+      setFormError("Match date is required.");
+      return;
+    }
+
+    if (!form.startTime) {
+      setFormError("Start time is required.");
+      return;
+    }
+
+    setSubmitting(true);
+
+    try {
+      const isEdit = formMode === "edit";
+
+      const payload = {
+        teamA: form.teamA.trim(),
+        teamB: form.teamB.trim(),
+        venue: form.venue.trim() || null,
+        format: form.format,
+        competition: form.competition.trim() || null,
+        matchDate: form.matchDate,
+        startTime: form.startTime,
+        status: form.status,
+      };
+
+      const response = await fetch(
+        isEdit ? `${API_URL}/matches/${form.id}` : `${API_URL}/matches`,
+        {
+          method: isEdit ? "PUT" : "POST",
+          headers,
+          body: JSON.stringify(payload),
+        }
+      );
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          data.error || "Unable to save match. Please try again."
+        );
+      }
+
+      setNotice(
+        isEdit
+          ? "Match updated successfully."
+          : "Match created successfully. It is now available in the match centre."
+      );
+
+      setFormOpen(false);
+      setForm(EMPTY_FORM);
+      setFormMode("create");
+
+      await fetchMatches();
+    } catch (err) {
+      setFormError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function fetchView(id) {
+    setViewMatchId(id);
+    setViewLoading(true);
+    setViewError("");
+    setViewData(null);
+
+    try {
+      const response = await fetch(`${API_URL}/matches/${id}`, {
+        headers,
+      });
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(data.error || "Unable to load match.");
+      }
+
+      const [scoreResponse, ballsResponse] = await Promise.all([
+        fetch(`${API_URL}/matches/${id}/score`, { headers }),
+        fetch(`${API_URL}/matches/${id}/balls?since=0`, { headers }),
+      ]);
+
+      const scoreData = scoreResponse.ok ? await scoreResponse.json() : {};
+      const ballsData = ballsResponse.ok ? await ballsResponse.json() : {};
+
+      setViewData({
+        match: data.match || data,
+        innings: scoreData.innings || [],
+        balls: (ballsData.balls || []).slice(0, 20),
+      });
+    } catch (err) {
+      setViewError(err.message);
+    } finally {
+      setViewLoading(false);
+    }
+  }
+
+  async function runAction(match, action) {
+    setActionId(match.id);
+    setNotice("");
+    setError("");
+
+    try {
+      const response = await fetch(`${API_URL}/matches/${match.id}/${action}`, {
+        method: "POST",
+        headers,
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          data.error || `Unable to ${action} match.`
+        );
+      }
+
+      setNotice(`Match ${match.id.slice(0, 8)} ${action} successful.`);
+      await fetchMatches();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setActionId(null);
+    }
+  }
 
   return (
-    <section className="admin-dashboard">
-      <div className="admin-header">
-        <ShieldCheck size={28} />
-
+    <section className="admin-page">
+      <header className="admin-header">
         <div>
-          <h2>Admin Dashboard</h2>
-          <p>Manage your Krikbuzz Live demo match.</p>
+          <h2>
+            <ShieldCheck size={24} /> Admin Dashboard
+          </h2>
+          <p>Create, edit, start and complete matches.</p>
         </div>
-      </div>
+        <button className="admin-create-btn" onClick={openCreate}>
+          <Plus size={18} /> + Create New Match
+        </button>
+      </header>
 
-      <div className="simulator-card">
-        <div className="simulator-title">
-          <Activity size={22} />
-          <h3>Demo Match Simulator</h3>
-        </div>
-
-        <p>
-          Match: <strong>India vs Australia</strong>
-        </p>
-
-        <p>
-          Status:{" "}
-          <strong className={running ? "status-running" : "status-stopped"}>
-            {running ? "Running" : "Stopped"}
-          </strong>
-        </p>
-
-        <div className="admin-actions">
-          <button
-            onClick={() => controlSimulator("start")}
-            disabled={loading || running}
-          >
-            <Play size={17} />
-            Start
-          </button>
-
-          <button
-            onClick={() => controlSimulator("stop")}
-            disabled={loading || !running}
-          >
-            <Square size={17} />
-            Stop
-          </button>
-
-          <button
-            onClick={refreshDashboard}
-            disabled={loading}
-          >
-            <RefreshCw size={17} />
-            Refresh
+      {notice && (
+        <div className="admin-notice success">
+          <CheckCircle size={18} />
+          <span>{notice}</span>
+          <button onClick={() => setNotice("")} aria-label="Dismiss">
+            <X size={16} />
           </button>
         </div>
+      )}
 
-        {loading && <p>Processing request...</p>}
-        {message && <p className="admin-success">{message}</p>}
-        {error && <p className="admin-error">{error}</p>}
-      </div>
+      {error && (
+        <div className="admin-notice error">
+          <AlertCircle size={18} />
+          <span>{error}</span>
+          <button onClick={() => setError("")} aria-label="Dismiss">
+            <X size={16} />
+          </button>
+        </div>
+      )}
 
       <div className="admin-stats">
         <div className="admin-stat-card">
-          <Trophy size={22} />
-          <span>Current Innings</span>
-          <strong>{score?.match.currentInnings ?? "--"}</strong>
+          <span>Total matches</span>
+          <strong>{matches.length}</strong>
         </div>
-
         <div className="admin-stat-card">
-          <Target size={22} />
-          <span>Current Score</span>
+          <span>Live</span>
+          <strong>{matches.filter((m) => m.status === "live").length}</strong>
+        </div>
+        <div className="admin-stat-card">
+          <span>Scheduled</span>
           <strong>
-            {current
-              ? `${current.runs}/${current.wickets}`
-              : "--"}
+            {
+              matches.filter((m) => m.status === "scheduled").length
+            }
           </strong>
         </div>
-
         <div className="admin-stat-card">
-          <Activity size={22} />
-          <span>Overs</span>
-          <strong>{current?.overs ?? "--"}</strong>
-        </div>
-
-        <div className="admin-stat-card">
-          <Gauge size={22} />
-          <span>Run Rate</span>
+          <span>Completed</span>
           <strong>
-            {current ? Number(current.runRate).toFixed(2) : "--"}
+            {
+              matches.filter((m) => m.status === "completed").length
+            }
           </strong>
         </div>
       </div>
 
-      <div className="admin-ball-activity">
-        <div className="admin-ball-header">
-            <Activity size={22} />
-            <h3>Live Ball Activity</h3>
-        </div>
+      <section className="admin-table-card">
+        <header className="admin-table-header">
+          <h3>
+            <List size={19} /> All Matches
+          </h3>
+          <button className="admin-refresh" onClick={fetchMatches}>
+            <RefreshCw size={15} /> Refresh
+          </button>
+        </header>
 
-        {latestBall ? (
-            <div className="admin-ball-details">
-            <div>
-                <span>Ball Sequence</span>
-                <strong>#{latestBall.seq}</strong>
-            </div>
+        {loading && <p className="card-status">Loading matches…</p>}
 
-            <div>
-                <span>Innings</span>
-                <strong>{latestBall.innings}</strong>
-            </div>
-
-            <div>
-                <span>Over</span>
-                <strong>{latestBall.over + 1}</strong>
-            </div>
-
-            <div>
-                <span>Ball Number</span>
-                <strong>{latestBall.ballInOver}</strong>
-            </div>
-            </div>
-        ) : (
-            <p>Loading latest ball information...</p>
+        {!loading && matches.length === 0 && (
+          <div className="card-empty">
+            <Trophy size={26} />
+            <p>No matches yet. Create your first match to get started.</p>
+          </div>
         )}
-        </div>
 
-      <div className="admin-recent-balls">
-        <h3>Recent Ball-by-Ball Activity</h3>
+        {matches.length > 0 && (
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead>
+                <tr>
+                  <th>Match ID</th>
+                  <th>Team A</th>
+                  <th>Team B</th>
+                  <th>Format</th>
+                  <th>Venue</th>
+                  <th>Date</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {matches.map((match) => (
+                  <tr key={match.id}>
+                    <td className="mono">
+                      {match.id.slice(0, 8)}
+                      <span className="id-full" title={match.id}>
+                        {match.id}
+                      </span>
+                    </td>
+                    <td>{match.teamA}</td>
+                    <td>{match.teamB}</td>
+                    <td>{match.format || "T20"}</td>
+                    <td className="venue-cell">
+                      <MapPin size={13} />
+                      {match.venue || "—"}
+                    </td>
+                    <td>{formatDate(match.matchDate)}</td>
+                    <td>
+                      <span className={`badge ${statusClass(match.status)}`}>
+                        {statusLabel(match.status)}
+                      </span>
+                    </td>
+                    <td className="actions-cell">
+                      <button
+                        className="action-btn view"
+                        onClick={() => fetchView(match.id)}
+                        title="View match"
+                      >
+                        <Eye size={14} /> View
+                      </button>
+                      <button
+                        className="action-btn edit"
+                        onClick={() => openEdit(match)}
+                        title="Edit match"
+                      >
+                        <Pencil size={14} /> Edit
+                      </button>
+                      <button
+                        className="action-btn start"
+                        disabled={actionId === match.id || match.status === "completed"}
+                        onClick={() => runAction(match, "start")}
+                        title="Start match"
+                      >
+                        <Play size={14} /> Start
+                      </button>
+                      <button
+                        className="action-btn complete"
+                        disabled={actionId === match.id || match.status === "completed"}
+                        onClick={() => runAction(match, "complete")}
+                        title="Complete match"
+                      >
+                        <CheckCircle2 size={14} /> Complete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
-        {recentBalls.length === 0 ? (
-            <p>No recent deliveries available.</p>
-        ) : (
-            <div className="admin-balls-list">
-            {recentBalls.map((ball) => (
-                <div className="admin-ball-row" key={ball.seq}>
-                <div className="admin-ball-number">
-                    <strong>{ball.over + 1}.{ball.ballInOver}</strong>
-                    <span>Seq #{ball.seq}</span>
-                </div>
+      {viewMatchId && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="modal">
+            <header className="modal-header">
+              <div>
+                <h3>Match View</h3>
+                <p>
+                  {viewData
+                    ? `${viewData.match.teamA} vs ${viewData.match.teamB}`
+                    : "Loading match..."}
+                </p>
+              </div>
+              <button
+                className="modal-close"
+                onClick={() => setViewMatchId(null)}
+                aria-label="Close"
+              >
+                <X size={20} />
+              </button>
+            </header>
 
-                <div className="admin-ball-info">
-                    <strong>
-                    {ball.batter || "Batter"} vs {ball.bowler || "Bowler"}
-                    </strong>
+            <div className="modal-body">
+              {viewLoading && (
+                <p className="card-status">
+                  <Loader2 size={16} className="spin" /> Loading match...
+                </p>
+              )}
 
-                    <span>
-                    {ball.isWicket
-                        ? "WICKET"
-                        : `${ball.totalRuns} runs`}
-                    {ball.extras > 0 ? ` • ${ball.extras} extras` : ""}
+              {viewError && <p className="card-error">{viewError}</p>}
+
+              {viewData && !viewLoading && (
+                <>
+                  <div className="view-match-head">
+                    <div>
+                      <strong>{viewData.match.teamA}</strong>
+                      <span>vs</span>
+                      <strong>{viewData.match.teamB}</strong>
+                    </div>
+                    <span className={`badge ${statusClass(viewData.match.status)}`}>
+                      {statusLabel(viewData.match.status)}
                     </span>
+                  </div>
 
-                    {ball.commentary && (
-                    <p>{ball.commentary}</p>
+                  <ul className="detail-list">
+                    <li>
+                      <MapPin size={16} /> Venue
+                      <strong>{viewData.match.venue || "—"}</strong>
+                    </li>
+                    <li>
+                      <Trophy size={16} /> Format
+                      <strong>{viewData.match.format || "T20"}</strong>
+                    </li>
+                    <li>
+                      <Calendar size={16} /> Date
+                      <strong>{formatDate(viewData.match.matchDate)}</strong>
+                    </li>
+                    <li>
+                      <Activity size={16} /> Result
+                      <strong>{viewData.match.result || "—"}</strong>
+                    </li>
+                  </ul>
+
+                  <h4 className="view-section-title">Innings</h4>
+                  <div className="view-innings">
+                    {viewData.innings.length === 0 && (
+                      <p className="card-subtitle">No innings data yet.</p>
                     )}
-                </div>
-                </div>
-            ))}
-            </div>
-        )}
-        </div>  
+                    {viewData.innings.map((innings) => (
+                      <div className="view-inning" key={innings.innings}>
+                        <strong>Innings {innings.innings}</strong>
+                        <span>
+                          {innings.battingTeam} · {innings.runs}/{innings.wickets}
+                        </span>
+                        <span>{innings.overs} overs · RR {Number(innings.runRate || 0).toFixed(2)}</span>
+                      </div>
+                    ))}
+                  </div>
 
-      {current && (
-        <div className="admin-current-match">
-          <h3>Current Innings Details</h3>
-          <p>
-            Batting Team: <strong>{current.battingTeam}</strong>
-          </p>
-          <p>
-            Legal Balls: <strong>{current.legalBalls}</strong>
-          </p>
-          <p>
-            Match Status: <strong>{score.match.status}</strong>
-          </p>
+                  <h4 className="view-section-title">Latest deliveries</h4>
+                  <div className="view-balls">
+                    {viewData.balls.length === 0 && (
+                      <p className="card-subtitle">No deliveries yet.</p>
+                    )}
+                    {viewData.balls.map((ball) => (
+                      <div className="view-ball" key={ball.seq}>
+                        <span className="view-ball-over">
+                          {ball.over}.{ball.ballInOver}
+                        </span>
+                        <span className="view-ball-text">
+                          {ball.batter} — {ball.commentary}
+                        </span>
+                        <span className="view-ball-score">
+                          {ball.totalRuns}
+                          {ball.isWicket ? " W" : ""}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <footer className="modal-actions">
+              <button
+                type="button"
+                className="btn ghost"
+                onClick={() => setViewMatchId(null)}
+              >
+                Close
+              </button>
+            </footer>
+          </div>
+        </div>
+      )}
+
+      {formOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="modal">
+            <header className="modal-header">
+              <div>
+                <h3>
+                  {formMode === "create"
+                    ? "Create New Match"
+                    : "Edit Match"}
+                </h3>
+                <p>
+                  {formMode === "create"
+                    ? "Fill in the details to add a match to the centre."
+                    : "Update the match details."}
+                </p>
+              </div>
+              <button className="modal-close" onClick={closeForm} aria-label="Close">
+                <X size={20} />
+              </button>
+            </header>
+
+            <form onSubmit={handleSubmit} className="modal-form">
+              <div className="form-grid">
+                <label className="form-field">
+                  <span>
+                    Team A <em>*</em>
+                  </span>
+                  <input
+                    type="text"
+                    value={form.teamA}
+                    onChange={(e) => updateField("teamA", e.target.value)}
+                    placeholder="e.g. India"
+                    required
+                  />
+                </label>
+
+                <label className="form-field">
+                  <span>
+                    Team B <em>*</em>
+                  </span>
+                  <input
+                    type="text"
+                    value={form.teamB}
+                    onChange={(e) => updateField("teamB", e.target.value)}
+                    placeholder="e.g. Australia"
+                    required
+                  />
+                </label>
+
+                <label className="form-field">
+                  <span>Venue</span>
+                  <input
+                    type="text"
+                    value={form.venue}
+                    onChange={(e) => updateField("venue", e.target.value)}
+                    placeholder="e.g. Wankhede Stadium"
+                  />
+                </label>
+
+                <label className="form-field">
+                  <span>Competition</span>
+                  <input
+                    type="text"
+                    value={form.competition}
+                    onChange={(e) => updateField("competition", e.target.value)}
+                    placeholder="e.g. IPL"
+                  />
+                </label>
+
+                <label className="form-field">
+                  <span>Match format</span>
+                  <select
+                    value={form.format}
+                    onChange={(e) => updateField("format", e.target.value)}
+                  >
+                    {FORMATS.map((format) => (
+                      <option key={format} value={format}>
+                        {format}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="form-field">
+                  <span>Initial status</span>
+                  <select
+                    value={form.status}
+                    onChange={(e) => updateField("status", e.target.value)}
+                  >
+                    {STATUSES.map((status) => (
+                      <option key={status} value={status}>
+                        {status === "live" ? "Live" : "Scheduled"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="form-field">
+                  <span>
+                    Match date <em>*</em>
+                  </span>
+                  <input
+                    type="date"
+                    value={form.matchDate}
+                    onChange={(e) => updateField("matchDate", e.target.value)}
+                    required
+                  />
+                </label>
+
+                <label className="form-field">
+                  <span>
+                    Start time <em>*</em>
+                  </span>
+                  <input
+                    type="time"
+                    value={form.startTime}
+                    onChange={(e) => updateField("startTime", e.target.value)}
+                    required
+                  />
+                </label>
+              </div>
+
+              {formError && (
+                <div className="admin-notice error">
+                  <AlertCircle size={16} />
+                  <span>{formError}</span>
+                </div>
+              )}
+
+              <footer className="modal-actions">
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={resetForm}
+                  disabled={submitting}
+                >
+                  Reset Form
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={closeForm}
+                  disabled={submitting}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn primary" disabled={submitting}>
+                  {submitting ? (
+                    <>
+                      <Loader2 size={16} className="spin" /> Saving…
+                    </>
+                  ) : formMode === "create" ? (
+                    "Create Match"
+                  ) : (
+                    "Save Changes"
+                  )}
+                </button>
+              </footer>
+            </form>
+          </div>
         </div>
       )}
     </section>
