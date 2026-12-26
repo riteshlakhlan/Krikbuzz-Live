@@ -1,4 +1,4 @@
-import rateLimit from "express-rate-limit";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 
 /**
  * Rate limiters for Krikbuzz Live.
@@ -11,20 +11,30 @@ import rateLimit from "express-rate-limit";
 const standardHeaders = "draft-7";
 const legacyHeaders = false;
 
-// Generic API limiter (baseline). Generous so polling/live endpoints are safe.
-export const apiLimiter = rateLimit({
+// Read-only limiter: a HIGH ceiling that caps abuse (scrapers, scripted loops)
+// but is far above normal dashboard polling across multiple tabs, so legitimate
+// live-score/ball-by-ball/scorecard/leaderboard reads are never blocked.
+export const readLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 500,
+  limit: 5000,
   standardHeaders,
   legacyHeaders,
+  skip: (req) => req.path === "/health" || req.path === "/api/health",
   message: { error: "Too many requests. Please slow down." },
 });
 
-// Login: brute-force protection, keyed by IP + submitted email so a shared IP
-// (NAT) isn't locked out of unrelated accounts, while one account can't be
-// brute-forced. Fallback key is just the IP when no email is present.
+// (The old restrictive blanket `apiLimiter` that throttled all /api requests
+// including read-only polling has been removed. See server.js: it now applies a
+// high-ceiling GET-only readLimiter instead. Sensitive routes have their own
+// tighter limiters.)
+
+// Login: brute-force protection, keyed by normalized client IP + submitted
+// email so a shared IP (NAT) isn't locked out of unrelated accounts, while one
+// account can't be brute-forced. ipKeyGenerator normalizes IPv6 (/56) so IPv6
+// clients in the same prefix share a bucket (v8-safe). Fallback key is the IP
+// when no email is present.
 const loginKeyGenerator = (req) => {
-  const ip = req.ip || req.socket?.remoteAddress || "unknown";
+  const ip = ipKeyGenerator(req.ip || req.socket?.remoteAddress || "");
   const email = (req.body?.email || "").toString().toLowerCase().trim();
   return email ? `${ip}:${email}` : ip;
 };

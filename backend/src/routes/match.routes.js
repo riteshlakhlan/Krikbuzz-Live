@@ -3,7 +3,7 @@ import express from "express";
 import { prisma } from "../config/prisma.js";
 import { authenticateToken, requireAdminDb } from "../middleware/auth.middleware.js";
 import { askMatchQuestion } from "../services/askMatch.service.js";
-import { askLimiter, predictLimiter } from "../middleware/rateLimiters.js";
+import { askLimiter, predictLimiter, adminWriteLimiter } from "../middleware/rateLimiters.js";
 import {
   startMatchSimulator,
   stopMatchSimulator,
@@ -202,6 +202,7 @@ router.post(
   "/",
   authenticateToken,
   requireAdminDb,
+  adminWriteLimiter,
   async (req, res) => {
     try {
       const { data, errors } = normalizeMatchPayload(req.body);
@@ -368,6 +369,7 @@ router.post(
   "/:id/start",
   authenticateToken,
   requireAdminDb,
+  adminWriteLimiter,
   async (req, res) => {
     try {
       const match = await prisma.match.findUnique({
@@ -438,6 +440,7 @@ router.post(
   "/:id/complete",
   authenticateToken,
   requireAdminDb,
+  adminWriteLimiter,
   async (req, res) => {
     try {
       const match = await prisma.match.findUnique({
@@ -1344,6 +1347,7 @@ router.post(
   "/:id/simulator/start",
   authenticateToken,
   requireAdminDb,
+  adminWriteLimiter,
   async (req, res) => {
     try {
       const match = await prisma.match.findUnique({
@@ -1384,6 +1388,7 @@ router.post(
   "/:id/simulator/stop",
   authenticateToken,
   requireAdminDb,
+  adminWriteLimiter,
   async (req, res) => {
     try {
       const match = await prisma.match.findUnique({

@@ -10,11 +10,17 @@ import authRoutes from "./routes/auth.routes.js";
 import matchRoutes from "./routes/match.routes.js";
 import chatRoutes from "./routes/chat.routes.js";
 import pushRoutes from "./routes/push.routes.js";
-import { apiLimiter } from "./middleware/rateLimiters.js";
+import { readLimiter } from "./middleware/rateLimiters.js";
 import { ensureLiveDemoMatch } from "./services/demoSimulator.js";
 import { attachWebSocketServer } from "./websocket/liveServer.js";
 
 const app = express();
+
+// Render (and most PaaS reverse proxies) terminate TLS and forward the client
+// IP in X-Forwarded-For. Trust exactly ONE proxy hop so Express derives the
+// correct client IP (needed for correct rate-limit keys and logs). Do NOT set
+// `true` (that would trust arbitrary X-Forwarded-For values from clients).
+app.set("trust proxy", 1);
 
 // ---------------------------------------------------------------------------
 // Security headers (helmet). The CSP allows the Vite dev server, the PWA
@@ -49,9 +55,18 @@ app.use(helmet());
 app.use(cors(corsOptions));
 app.use(express.json({ limit: "100kb" }));
 
-// Baseline limiter for all /api routes (generous; specific limiters are applied
-// per-route for sensitive endpoints).
-app.use("/api", apiLimiter);
+// Read-only protection (generous ceiling): applies only to GET requests and
+// excludes the health check, so normal dashboard polling (multiple tabs, live
+// score, ball-by-ball, scorecard, leaderboard) is never throttled, while
+// abusive read loops/scrapers are still capped. Sensitive write/auth endpoints
+// have their own tighter limiters applied per-route (login/signup/ask/chat/
+// subscribe/admin/predictions). There is NO restrictive blanket limiter.
+app.use("/api", (req, res, next) => {
+  if (req.method === "GET" && req.path !== "/health" && req.path !== "/api/health") {
+    return readLimiter(req, res, next);
+  }
+  return next();
+});
 
 
 // Health check
